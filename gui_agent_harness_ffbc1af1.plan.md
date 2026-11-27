@@ -6,19 +6,22 @@ todos:
     content: Scaffold Electron + React + React Flow app
     status: pending
   - id: model
-    content: Implement Graph/MessageNode model + GraphStore
+    content: Implement Graph/MessageNode model + in-memory GraphStore
     status: pending
   - id: render
-    content: Derive React Flow nodes/edges from graph; user input + AI output node components
+    content: Derive React Flow nodes/edges from graph (dagre/elkjs auto-layout); user input + AI output node components
     status: pending
   - id: stream
-    content: Stream AI response into output node (data flow TBD)
+    content: ChatChannel/ChatService streaming (append + final), auto-spawn user node on finish
+    status: pending
+  - id: cancel-retry
+    content: Cancel button (AbortSignal) + retry on errored AI node (same node)
     status: pending
   - id: providers
-    content: LLMProvider interface + AiSdkProvider (Anthropic, OpenAI); /model dropdown
+    content: LLMProvider interface + AiSdkProvider (Anthropic, OpenAI), curated model list; /model dropdown
     status: pending
   - id: keys
-    content: Settings modal + safeStorage key store (main only)
+    content: Settings modal (keys + default model) + safeStorage store in userData (main only)
     status: pending
   - id: nav
     content: Keyboard navigation
@@ -39,10 +42,12 @@ isProject: false
 
 ## 1. Stack
 - Electron (main + renderer), React, React Flow (`@xyflow/react`)
-- AI: Vercel AI SDK core, running in main (see 4a, 4b; pending your call)
+- AI: Vercel AI SDK core, running in main (see 4a, 4b)
 - Providers: Anthropic, OpenAI, behind an `LLMProvider` interface (AI SDK implementation) (4g)
 - Keys: Electron `safeStorage`, main only (4h)
-- Open: state lib (zustand fits React Flow well), persistence (next iteration)
+- Layout: dagre or elkjs auto-layout, left-to-right
+- Persistence: in-memory for v1 (graphs). Only keys and settings go to a file (4h)
+- Open: state lib (zustand fits React Flow well)
 
 ## 2. UI Layout
 
@@ -70,27 +75,27 @@ type MessageNode = {
   status: NodeStatus;        // see 4d
   error?: string;
   model?: ModelRef;          // user node: model for the next AI child (editable)
-                             // AI node: model that actually generated it (immutable, see 4g)
+                             // AI node: model that actually generated it (see 4g)
   createdAt: number;
 };
 
 type Graph = {
   id: string;
   title: string;
-  rootId: string;            // suggestion: separate field, not a "root" key inside the map
+  rootId: string;            // separate field, not a "root" key inside the map
   nodes: Record<string, MessageNode>;
   activeChildId?: Record<string, string>; // last-visited child per fork (for nav)
   createdAt: number;
   updatedAt: number;
 };
 
-type GraphStore = { graphs: Record<string, Graph> };
+type GraphStore = { graphs: Record<string, Graph> };   // in-memory for v1
 ```
 
 Notes:
 - `parentId` is **not optional in practice**. The API call needs history = walk parent pointers from the current node to the root. Left-arrow needs it too.
 - React Flow wants `nodes[]` and `edges[]` arrays. **Derive** them from `Graph.nodes`, don't store them twice. Edges = `parentId -> id`.
-- Positions: either auto-layout from tree structure (dagre/elkjs) or store `x,y` per node. See Q3.
+- Positions: auto-layout (dagre/elkjs) computed from the tree. No stored `x,y`.
 
 ```mermaid
 flowchart LR
@@ -103,15 +108,18 @@ flowchart LR
 
 ### 3a. Node Rules (strict alternation)
 - A node's children are always the opposite role: `user -> assistant`, `assistant -> user`.
+- Root: always a user node.
 - Fork from an AI node: alternate user prompts (siblings are user nodes).
 - Fork from a user node: an additional AI response to the same prompt (siblings are AI nodes).
 - Up/Down navigation is identical in both cases (moves between siblings).
-- Root: user node (Q9).
+- When an AI node ends `ready` or `aborted`, an empty user node (`idle`) auto-spawns as its child and inherits the model. On `error`, nothing spawns.
+- Retry on an `error` or `aborted` AI node: **reuses the same node**. Content and error are cleared, the status goes back to `submitted`, and it gets the user node's current model.
+  - If an `aborted` node already has an auto-spawned user child, retrying it keeps that child only if it is still empty (`idle`). Otherwise the retry has to fork (Q23).
 
 ## 4. Workbench Engine
 
 ### 4a. AI SDK choice
-- **Vercel AI SDK core (`ai` + `@ai-sdk/<provider>`)**: recommended. Provider-agnostic `streamText`, typed stream parts, abort support, tools/agent loop built in (relevant for Q7).
+- **Vercel AI SDK core (`ai` + `@ai-sdk/<provider>`)**: recommended. Provider-agnostic `streamText`, typed stream parts, abort support, tools/agent loop built in (relevant for 4i, post-v1).
 - Use **core only** (`streamText`). Skip `useChat`/UI hooks: they assume a linear message array + HTTP transport, which doesn't fit our tree.
 - Alternatives:
   - LangChain.js: heavy, too much abstraction.
@@ -139,7 +147,7 @@ Renderer's only win: no IPC. That is outweighed.
 **Which primitive to use:**
 - Request/response (start, abort, load graph): `ipcRenderer.invoke` + `ipcMain.handle`. It's promise-based and errors propagate. Prefer this over `send`.
 - Main-to-renderer push (stream deltas): `webContents.send` + `ipcRenderer.on`. Cheap one-way events.
-- Stream events carry `nodeId`. `ChatChannel` holds one `ipcRenderer.on` listener and dispatches to per-node handlers. No `MessagePort` (Q13 resolved).
+- Stream events carry `nodeId`. `ChatChannel` holds one `ipcRenderer.on` listener and dispatches to per-node handlers. No `MessagePort`.
 
 ```mermaid
 flowchart LR
@@ -160,8 +168,10 @@ type NodeStatus = 'idle' | 'submitted' | 'streaming' | 'ready' | 'error' | 'abor
 - `submitted`: sent, waiting for the first token
 - `streaming`: receiving text deltas
 - `ready`: finished
-- `error`: show the error on that AI node
-- `aborted`: user cancelled (Q10)
+- `error`: show the error on that AI node, with a retry action (same node)
+- `aborted`: user cancelled. Partial content is kept.
+
+**Cancel:** a stop button on `submitted`/`streaming` AI nodes. `ChatChannel.abort(nodeId)` goes to `ChatService`, which aborts that node's `AbortController`. The status becomes `aborted`.
 
 ### 4e. Request lifecycle
 
@@ -188,6 +198,7 @@ sequenceDiagram
         end
         Main-->>Store: final(fullText, finishReason, usage)
         Store->>Store: replace content, status=ready
+        Store->>Store: auto-spawn empty user child (inherits model)
     end
 ```
 
@@ -213,6 +224,7 @@ interface LLMProvider {
 - v1 implementation: `AiSdkProvider`. It wraps `streamText` + the provider registry and covers both Anthropic and OpenAI, so one class serves all providers.
 - `StreamEvent`, `NodeStatus`, `Msg` and `ModelInfo` are **our own types**, modelled on the AI SDK's (4d). No AI SDK type leaks past the provider. That's what makes the swap real.
 - Adding a provider means registering one more `@ai-sdk/<provider>` inside `AiSdkProvider`. Swapping the SDK means writing a new `LLMProvider` implementation, and nothing else changes.
+- `listModels()` returns a **curated static list** per provider, filtered to providers that have keys.
 
 ```mermaid
 flowchart LR
@@ -222,13 +234,14 @@ flowchart LR
     AiSdkProvider --> OpenAI["@ai-sdk/openai"]
 ```
 
-**Model on nodes (your design, reviewed):**
+**Model on nodes:**
 - Changing a leaf user node's model: the next AI child uses that model.
 - Changing a non-leaf user node's model, or resubmitting: a new AI sibling (fork) gets generated with the user node's current model.
 - No deletion for now.
-- Suggestion: also stamp `model` on **AI nodes**. The user node's model can change later, so without this you lose which model produced each existing response.
-- Suggestion: a new user node **inherits** its model from the nearest ancestor user node. That gives each fork its own active model without any graph-level field.
-- `/model` slash command inside the user input node: opens a dropdown of `listModels()` across providers that have keys.
+- `model` is also stamped on **AI nodes** (the model that generated them).
+- Root user node: gets the **global default model** from settings.
+- Every other user node **inherits** from the nearest ancestor user node.
+- `/model` slash command inside the user input node: opens a dropdown of `listModels()`.
 
 ```mermaid
 flowchart LR
@@ -238,22 +251,33 @@ flowchart LR
     AI1b --> U2b["U2' (inherits B)"]
 ```
 
-### 4h. API Keys
-- A settings modal, with its CTA in the sidebar (so a minimal sidebar is now needed earlier). It holds one key field per provider.
-- Main encrypts keys with `safeStorage`. The ciphertext gets written to a small file in `userData`, which is separate from graph persistence. `safeStorage` only encrypts, so the ciphertext has to be stored somewhere.
+### 4h. API Keys and Settings
+- A settings modal, with its CTA in the sidebar (so a minimal sidebar is now needed earlier). It holds one key field per provider and the **global default model**.
+- Main encrypts keys with `safeStorage`. The ciphertext and settings go to a small file in `userData`, which is separate from graph persistence (approved ahead of the persistence iteration).
 - **Keys never go back to the renderer.** The settings channel exposes `setKey`, `clearKey` and `hasKey(provider)` only. The modal shows "set" or "not set".
 - Main decrypts lazily per request, or caches in memory. Providers with no key are hidden from `/model`.
+
+### 4i. Future: tools / agent loops (out of scope for v1)
+v1 is text-only (`content: string`). Decided direction for later:
+- **One AI node = one full agent turn.** Steps live inside the node as `parts[]` (text, tool-call, tool-result). Alternation and the tree stay intact, nav is unchanged, and you can't fork mid-turn.
+- **Migration later:**
+  - `content` becomes `parts[]`.
+  - `append` targets a part (`partIndex`).
+  - `LLMProvider.stream` gets `tools`.
+  - Tools run in main, which is already where the SDK runs.
+  - A `NodeStatus` for tool approval.
+- The v1 design doesn't block this. The `LLMProvider` + own-types boundary contains the change.
 
 ## 5. Keyboard Navigation (left-to-right layout)
 - Left: go to `parentId`
 - Right: go to `activeChildId[current]` (fallback: `childIds[0]`)
-- Up/Down: only when `parent.childIds.length > 1`. Moves to the previous/next sibling in `parent.childIds`. No-op otherwise.
+- Up/Down: only when `parent.childIds.length > 1`. Moves to the previous/next sibling in `parent.childIds`. **Stops at the first/last sibling, no wrap.** No-op otherwise.
 - Updates `activeChildId` on every move. Calls `fitView` / `setCenter` on the focused node.
 - Typing inside an input node must not trigger nav. Esc exits the input, Enter focuses it (suggestion).
 
 ## 6. Node Size Cap
 - Fixed `max-width`/`max-height` + `overflow: hidden` + fade, with a "truncated" indicator. The full content goes to the context bar.
-- Streaming into a capped node: auto-scroll to the tail, or keep showing the head? (Q5)
+- Streaming into a capped node: **show the head** (no auto-scroll).
 
 ## 7. Context Bar (secondary)
 - v1: read-only full render of the selected node (markdown).
@@ -261,24 +285,31 @@ flowchart LR
 
 ## 8. Sidebar (secondary)
 - Keep `Record<id, Graph>` as the source of truth and display `Object.values().sort(by updatedAt desc)`. Bumping `updatedAt` on activity moves a chat to the top. You don't need a separate queue structure.
+- Hosts the settings CTA (4h).
 
 ## Open Questions
 - ~~Q1: Layout direction~~ RESOLVED: left-to-right.
-- ~~Q2: Node creation rules~~ RESOLVED: strict alternation (see 3a).
-- Q3: Auto-layout (dagre/elkjs) or manually draggable node positions (positions then get persisted)?
-- Q4: After an AI response finishes, does a new empty user input node auto-spawn as its child?
-- Q5: Streaming into a capped node: show the head or the tail?
-- Q6: Persistence: JSON files per graph in `userData`, or SQLite? Can be deferred for v1, in-memory is enough.
-- Q7: Will the harness later have tools/agent loops? That changes the node types: tool-call nodes? (Providers resolved in 4g.)
-- Q8: Up/Down at the first or last sibling: wrap around or stop?
-- Q9: Is the root always a user node? (assumed yes)
-- Q10: Cancel/stop button for an in-flight request? (AI SDK supports `AbortSignal`)
-- Q11: Retry on an errored AI node: reuse the same node, or create a new sibling AI node (that would make it a fork)?
+- ~~Q2: Node creation rules~~ RESOLVED: strict alternation (3a).
+- ~~Q3: Layout~~ RESOLVED: dagre/elkjs auto-layout.
+- ~~Q4: Auto-spawn~~ RESOLVED: yes, an empty user node after the AI finishes (3a).
+- ~~Q5: Capped streaming~~ RESOLVED: show the head.
+- ~~Q6: Persistence~~ RESOLVED: in-memory for v1.
+- ~~Q7: Tools/agent loops~~ RESOLVED: yes, later. Impact in 4i, follow-up in Q20.
+- ~~Q8: Sibling nav at the edges~~ RESOLVED: stop, no wrap.
+- ~~Q9: Root~~ RESOLVED: always a user node.
+- ~~Q10: Cancel~~ RESOLVED: yes, a stop button (4d).
+- ~~Q11: Retry~~ RESOLVED: reuse the same node (3a).
 - ~~Q12: Model selection~~ RESOLVED: `model` on user nodes (4g).
 - ~~Q13: MessagePort vs shared channel~~ RESOLVED: shared channel with `nodeId` routing.
-- Q14: Multiple concurrent streams (e.g. two forks generating at once)? The design supports it; confirm it's wanted.
+- ~~Q14: Concurrent streams~~ RESOLVED: allowed. `ChatService` keeps a `Map<nodeId, AbortController>`, and events are routed by `nodeId`.
 - ~~Q15: Cursor integration~~ RESOLVED: Cursor dropped.
-- Q16: Default model for the root / first user node: a global default in settings, or the last used?
-- Q17: Model list source: live provider APIs (`/v1/models`), or a curated static list? Live lists are long and noisy, especially OpenAI's.
-- Q18: Inheritance: does a user node inherit its model from the nearest ancestor user node (suggested), or start empty?
-- Q19: Since keys need a file in `userData` now, is that OK ahead of the persistence iteration?
+- ~~Q16: Default model~~ RESOLVED: global default in settings.
+- ~~Q17: Model list~~ RESOLVED: curated static list.
+- ~~Q18: Inheritance~~ RESOLVED: from the nearest ancestor user node.
+- ~~Q19: Keys file before persistence~~ RESOLVED: yes.
+- ~~Q20: Tools representation~~ RESOLVED: one AI node per agent turn, `parts[]`, post-v1 (4i).
+- ~~Q21: Auto-spawn~~ RESOLVED: on `ready` and `aborted`.
+- ~~Q22: Retry aborted~~ RESOLVED: same as error, reuse the node.
+- Q23: Retrying an `aborted` node whose spawned user child already has typed or sent content. Rewriting the AI node would make that child's conversation history stale. Options:
+  - (a) Retry creates a new AI sibling (fork) in this case only (suggested).
+  - (b) Disable retry once the child has content.
