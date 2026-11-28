@@ -332,9 +332,63 @@ src/
 
 Rules: `shared/` never imports from main or renderer. Only `renderer/src/ipc/*` touches `window.ipc`, and only `main/ipc/typedIpc.ts` touches `ipcMain` / `webContents.send`. Pure logic (`graphOperations`, `navigate`, `toFlowElements`, `computeLayout`, `DeltaBatcher`, `StreamSession`) gets unit tests.
 
+### 9.1 Phase roadmap
+
+Each phase has a **Purpose**, **Requirements** (R-numbers), a diagram of **what exists after the phase**, and a **Done when** checklist. A phase is only started once the previous phase's checklist passes.
+
+```mermaid
+flowchart LR
+    P0["P0 Tooling"] --> P1["P1 Contracts"]
+    P1 --> P2["P2 IPC"]
+    P1 --> P3["P3 Graph state"]
+    P3 --> P4["P4 Workbench UI"]
+    P1 --> P5["P5 LLM layer"]
+    P2 --> P6["P6 Settings + keys"]
+    P5 --> P6
+    P4 --> P7["P7 Chat streaming"]
+    P6 --> P7
+    P7 --> P8["P8 Model picker"]
+    P4 --> P9["P9 Keyboard nav"]
+    P4 --> P10["P10 Context bar + sidebar"]
+```
+
+Milestones the user can feel:
+- After P4: you can see and type into a conversation tree (no AI yet).
+- After P6: you can save API keys and pick a default model.
+- After P7: v1 core works end to end (send, stream, stop, retry, forks).
+- After P10: v1 complete.
+
 ---
 
 ### Phase 0: Tooling
+
+**Purpose:** a runnable, secure, empty Electron app where every quality rule (types, lint boundaries, tests) is enforced from the first commit, so later phases can't drift.
+
+**Requirements**
+- R0.1 One command starts main, preload and renderer with hot reload.
+- R0.2 The window is secure by default: context isolation, sandbox, no node integration, strict CSP.
+- R0.3 TypeScript strict in all three processes, with `@shared` / `@renderer` aliases.
+- R0.4 Lint enforces process boundaries (no `electron` in renderer or shared) and bans `any`.
+- R0.5 The test runner works for pure modules.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    npmDev["npm run dev"] --> mainIndex["main/index.ts"]
+    mainIndex --> createMainWindow
+    createMainWindow --> preloadEmpty["preload (empty)"]
+    createMainWindow --> placeholder["renderer placeholder page"]
+    lintTypecheckTest["lint + typecheck + test"] -.->|guard| allCode[all code]
+```
+
+**Done when**
+- [ ] `npm run dev` opens a window showing the placeholder page.
+- [ ] `npm run build`, `npm run typecheck`, `npm run lint` and `npm test` (one smoke test) all pass.
+- [ ] In renderer DevTools, `window.require` and `process` are undefined, and the console shows no CSP violations.
+- [ ] Adding `import ... from 'electron'` to a renderer file fails lint.
+
+**Steps**
 
 **S1. Scaffold electron-vite (React + TS)**: replaces the placeholder `package.json`. One build tool for main, preload and renderer.
 
@@ -375,6 +429,36 @@ flowchart LR
 ```
 
 ### Phase 1: Shared types and contracts
+
+**Purpose:** one compile-time contract for the data model and for every message between main and renderer, written before any implementation, so both sides are built against the same shapes.
+
+**Requirements**
+- R1.1 Every domain type (graph, model, chat, settings) is defined exactly once, in `shared/`.
+- R1.2 Every IPC channel's name, payload and return type lives in one channel map. Preload allowlists are derived from it, not retyped.
+- R1.3 `shared/` has no runtime dependencies and imports nothing from main, renderer or electron.
+- R1.4 Settings types cannot carry key values (only `hasKey`).
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    subgraph sharedDir [shared]
+        types["types: graph, model, chat, settings"]
+        channels["ipc/channels.ts"]
+    end
+    types --> channels
+    sharedDir -.->|"used in P2+"| mainProc[main]
+    sharedDir -.->|"used in P2+"| preloadProc[preload]
+    sharedDir -.->|"used in P2+"| rendererProc[renderer]
+```
+
+**Done when**
+- [ ] `npm run typecheck` and `npm run lint` pass.
+- [ ] The channel map contains the 7 invoke channels and 1 event channel listed in S10, and nothing else.
+- [ ] No channel name string literal appears outside `channels.ts`.
+- [ ] No type in `settings.ts` has a field that can hold a key.
+
+**Steps**
 
 **S6. Create `shared/types/graph.ts`**: `MessageNode`, `Graph`, `NodeStatus`. This is the single definition of the data model (section 3).
 
@@ -425,6 +509,34 @@ flowchart LR
 
 ### Phase 2: IPC plumbing
 
+**Purpose:** a single secure, typed transport between renderer and main. After this phase, no other code ever touches raw IPC.
+
+**Requirements**
+- R2.1 Preload exposes only `window.ipc = { invoke, on }`.
+- R2.2 Calls on channels outside the allowlist are rejected at runtime.
+- R2.3 `on` returns an unsubscribe function (no leaked listeners).
+- R2.4 A wrong channel name or payload is a compile error on both sides.
+- R2.5 Raw IPC APIs appear in exactly two files: `preload/index.ts` and `main/ipc/typedIpc.ts`.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    futureChannels["renderer *Channel (P6, P7)"] -.-> windowIpc["window.ipc (typed)"]
+    windowIpc --> preloadIndex["preload: allowlist check"]
+    preloadIndex --> typedIpc["main typedIpc: handle / sendEvent"]
+    typedIpc -.-> futureServices["main services (P6, P7)"]
+    typedIpc -->|"chat:event"| windowIpc
+```
+
+**Done when**
+- [ ] Invoking a non-allowlisted channel from DevTools throws.
+- [ ] A `@ts-expect-error` type test proves a wrong channel or payload fails to compile.
+- [ ] Lint (`no-restricted-imports`) confirms `ipcRenderer` is only in preload and `ipcMain` / `webContents.send` only in `typedIpc.ts`.
+- Note: the first real round trip is verified in P6 (`settings:get`), since no handlers exist yet.
+
+**Steps**
+
 **S11. Create `preload/index.ts`**: exposes `window.ipc = { invoke, on }` via `contextBridge`. Rejects channels not in the allowlist. `on` returns an unsubscribe function.
 
 ```mermaid
@@ -454,6 +566,39 @@ flowchart LR
 ```
 
 ### Phase 3: Graph state (renderer)
+
+**Purpose:** the conversation tree as plain data, with every tree rule in one pure, tested module that knows nothing about the UI, IPC or LLMs.
+
+**Requirements**
+- R3.1 A new graph has one root user node carrying the global default model.
+- R3.2 Strict alternation (3a): a user node only gets assistant children and vice versa. Violations are rejected.
+- R3.3 Forks are simply multiple children. Nothing is ever deleted.
+- R3.4 Content can be appended (streaming) or replaced (final). Status follows the lifecycle below.
+- R3.5 `buildHistory` returns only the root-to-node path, so sibling forks never leak into a prompt.
+- R3.6 Model inheritance follows Q18. Retry-in-place vs new sibling follows Q23.
+- R3.7 Stores are thin wrappers. Selection is UI state, kept apart from graph data.
+
+**What exists after this phase** (AI node status lifecycle enforced by `graphOperations`)
+
+```mermaid
+stateDiagram-v2
+    [*] --> submitted: send
+    submitted --> streaming: first delta
+    submitted --> error
+    streaming --> ready: final
+    streaming --> error
+    streaming --> aborted: stop
+    submitted --> aborted: stop
+    error --> submitted: retry in place
+    aborted --> submitted: "retry in place (child still idle)"
+```
+
+**Done when**
+- [ ] `graphOperations.test.ts` covers every operation, including rejected alternation, `buildHistory` order on a forked tree, `resolveInheritedModel` across several levels, and both outcomes of `canRetryInPlace`.
+- [ ] `graphOperations.ts` imports no React, zustand or IPC code.
+- [ ] Every `graphStore` action is a one-line delegation to a `graphOperations` function.
+
+**Steps**
 
 **S14. Create `store/graphOperations.ts`** (pure functions, plus tests). Operations:
 - `createGraph(defaultModel)`, `addAssistantChild`, `addUserChild`
@@ -492,6 +637,39 @@ flowchart LR
 ```
 
 ### Phase 4: Workbench rendering
+
+**Purpose:** see the conversation tree on the canvas and type into it. There's no AI yet; this phase is purely "graph data in, pixels out".
+
+**Requirements**
+- R4.1 A three-region shell: sidebar, workbench and context bar (the side regions are empty placeholders).
+- R4.2 The graph renders left to right with dagre, with no overlapping nodes, including forks.
+- R4.3 User nodes take multi-line input, and the draft is saved to the store.
+- R4.4 AI nodes show markdown content, a status badge, and stop / retry actions based on status.
+- R4.5 Nodes are capped in size, showing the head plus a "truncated" indicator (Q5).
+- R4.6 Clicking a node selects it.
+- R4.7 LLM output can never inject HTML.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    graphStore --> toFlowElements
+    toFlowElements --> computeLayout
+    computeLayout --> reactFlow[React Flow canvas]
+    reactFlow --> UserInputNode
+    reactFlow --> AIOutputNode
+    UserInputNode -->|draft| graphStore
+    reactFlow -->|click| selectionStore
+```
+
+**Done when**
+- [ ] The app opens into a new graph with one empty user node, and typed text survives re-renders.
+- [ ] `toFlowElements` and `computeLayout` tests pass on a forked fixture: one edge per parent-child pair, x increases with depth, and no two nodes overlap.
+- [ ] Markdown containing `<script>` or `<img onerror>` renders as inert text.
+- [ ] Long content is visibly capped, with the truncated indicator.
+- [ ] Send / stop / retry are visible but are no-ops until P7.
+
+**Steps**
 
 **S17. Create `features/workbench/flow/nodeDimensions.ts`**: node width / max-height constants. Layout and `CappedContent` share them, so the two never disagree.
 
@@ -608,6 +786,33 @@ flowchart LR
 
 ### Phase 5: LLM layer (main)
 
+**Purpose:** main can talk to Anthropic and OpenAI through one interface the app owns, with the SDK confined to a single file so swapping it later touches nothing else.
+
+**Requirements**
+- R5.1 `LLMProvider` is the only LLM type the rest of main depends on.
+- R5.2 The curated static model list covers Anthropic and OpenAI (Q17).
+- R5.3 SDK stream parts are mapped to the app's own `StreamEvent`. SDK types never leave `AiSdkProvider`.
+- R5.4 An `AbortSignal` cancels the request. Provider failures become an `error` event, not a thrown crash.
+- R5.5 Keys arrive through an injected `getKey`. There's no settings dependency.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    futureServices["ChatService / ModelService (P6, P7)"] -.-> LLMProvider
+    AiSdkProvider -->|implements| LLMProvider
+    AiSdkProvider --> aiSdk["ai + @ai-sdk/*"]
+    AiSdkProvider --> modelCatalog
+    getKeyStub["getKey (injected)"] --> AiSdkProvider
+```
+
+**Done when**
+- [ ] Lint confirms `ai` / `@ai-sdk/*` are imported only in `AiSdkProvider.ts`.
+- [ ] *(Proposed addition)* A unit test feeds a stubbed SDK stream and asserts the mapped `StreamEvent` sequence (text, finish, error, abort).
+- [ ] `npm run typecheck` passes. Live calls are first exercised in P7.
+
+**Steps**
+
 **S29. Create `main/llm/modelCatalog.ts`**: the curated static model list per provider (Q17).
 
 ```mermaid
@@ -635,6 +840,43 @@ flowchart LR
 ```
 
 ### Phase 6: Settings and keys
+
+**Purpose:** the user can store provider keys securely and choose a global default model, while the renderer never sees a key.
+
+**Requirements**
+- R6.1 Keys are encrypted with `safeStorage` and stored in `userData/settings.json` (Q19).
+- R6.2 The renderer only ever receives a `SettingsSnapshot` (`hasKey` + `defaultModel`).
+- R6.3 Keys can be set and cleared per provider from a settings modal opened from the sidebar.
+- R6.4 `models:list` only returns models for providers that have a key.
+- R6.5 The chosen default model is used for the root node of new graphs (Q16).
+
+**What exists after this phase**
+
+```mermaid
+sequenceDiagram
+    participant Modal as SettingsModal
+    participant RStore as settingsStore
+    participant Chan as SettingsChannel
+    participant Svc as SettingsService
+    participant Store as SettingsStore
+    Modal->>RStore: setKey(provider, key)
+    RStore->>Chan: setKey
+    Chan->>Svc: "settings:setKey"
+    Svc->>Store: encrypt + write
+    Svc-->>Chan: SettingsSnapshot (no keys)
+    Chan-->>RStore: snapshot
+    RStore-->>Modal: provider shows "set"
+```
+
+**Done when**
+- [ ] Entering a key shows "set", and the provider is still "set" after restarting the app.
+- [ ] `settings.json` contains no plaintext key.
+- [ ] No IPC response contains a key (checked in the DevTools IPC log or a test on `SettingsService`).
+- [ ] Clearing a key flips it to "not set" and removes that provider's models from `models:list`.
+- [ ] A new graph's root node shows the chosen default model.
+- [ ] `SettingsStore` tests cover read, write and the cache, with `safeStorage` stubbed.
+
+**Steps**
 
 **S32. Create class `SettingsStore`** (`main/settings/SettingsStore.ts`): owns the encrypted settings file in `userData`. It handles reads and writes, `safeStorage` encrypt/decrypt, and an in-memory cache. Kept separate from IPC so it's testable and reusable by `AiSdkProvider` (`getKey`).
 
@@ -732,6 +974,54 @@ flowchart LR
 
 ### Phase 7: Chat streaming
 
+**Purpose:** the v1 core loop working end to end: send a message, watch it stream, stop it, retry it, and run several forks at once.
+
+**Requirements**
+- R7.1 Sending from a user node creates an AI child and streams into it.
+- R7.2 Main holds the original copy. The renderer applies `append` deltas, batched once per frame, and `final` reconciles the full text (4f).
+- R7.3 A `seq` gap is detected, and `final` repairs it.
+- R7.4 Errors are shown on the failing node.
+- R7.5 Stop aborts the request and keeps the partial content.
+- R7.6 On `ready` or `aborted`, an empty user child is auto-spawned (Q21).
+- R7.7 Retry works in place, or creates a new AI sibling when the spawned child is no longer idle (Q22, Q23).
+- R7.8 Concurrent streams on different forks are independent (Q14).
+- R7.9 The prompt history is the root-to-node path only.
+
+**What exists after this phase**
+
+```mermaid
+sequenceDiagram
+    participant UI as UserInputNode
+    participant Ctrl as ChatController
+    participant Chan as ChatChannel
+    participant Svc as ChatService
+    participant Sess as StreamSession
+    participant Batch as DeltaBatcher
+    UI->>Ctrl: send(userNodeId)
+    Ctrl->>Ctrl: buildHistory + addAssistantChild
+    Ctrl->>Chan: start(aiNodeId, model, history)
+    Chan->>Svc: "chat:start"
+    Svc->>Sess: create
+    loop tokens
+        Sess-->>Chan: append(seq, delta)
+        Chan-->>Batch: buffer
+        Batch-->>Ctrl: flush per frame to graphStore
+    end
+    Sess-->>Chan: final(full text)
+    Chan-->>Ctrl: reconcile, ready, spawn user child
+```
+
+**Done when**
+- [ ] `StreamSession` tests: event order, `seq` increments, abort stops emission, provider error leads to an `error` event.
+- [ ] `DeltaBatcher` tests: multiple deltas within one frame mean one flush, and a `seq` gap is flagged.
+- [ ] Manual check, with real keys: send streams visibly, and after `ready` an empty user node appears.
+- [ ] Manual check: an invalid key produces a visible error on the node, and retry reuses that node.
+- [ ] Manual check: stop keeps the partial text and spawns a user node. Retry before typing reuses the node; retry after typing creates an AI sibling.
+- [ ] Manual check: two forks stream at the same time without mixing content.
+- [ ] Manual check: a branch's request contains only its own path (verified in a main-side debug log or test).
+
+**Steps**
+
 **S42. Create class `StreamSession`** (`main/chat/StreamSession.ts`, plus tests): one per in-flight AI node. It owns the `AbortController`, the original-copy buffer and the `seq` counter. It consumes the provider stream and emits `ChatEvent`s through a callback. Isolating per-request state is what makes concurrent streams (Q14) trivial.
 
 ```mermaid
@@ -801,6 +1091,34 @@ flowchart LR
 
 ### Phase 8: Model selection
 
+**Purpose:** each branch can run its own model, chosen with `/model` from the user node.
+
+**Requirements**
+- R8.1 Typing `/model` in a user node opens a dropdown of the models available with the user's keys.
+- R8.2 On a leaf user node, selecting a model only sets the model for the next send.
+- R8.3 On a non-leaf user node, selecting a model sets it and forks: a new AI sibling is created with that model (4g).
+- R8.4 The node shows its model label. New user nodes inherit their model (Q18).
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    slash["/model typed"] --> picker[ModelPicker]
+    picker --> select{selected}
+    select --> setModel["setUserModel"]
+    setModel --> isLeaf{"leaf node?"}
+    isLeaf -->|yes| waitSend["used on next send"]
+    isLeaf -->|no| fork["ChatController.send: new AI sibling"]
+```
+
+**Done when**
+- [ ] `/model` opens the picker. Esc or a selection closes it and removes the `/model` text.
+- [ ] A leaf node change has no side effects until send.
+- [ ] A non-leaf node change immediately produces a new AI sibling streaming from the new model.
+- [ ] A user node spawned under that branch shows the inherited model.
+
+**Steps**
+
 **S50. Create `features/workbench/model-picker/useSlashCommand.ts`** (hook): detects `/model` in the input and exposes open/close state. Detection only.
 
 ```mermaid
@@ -820,6 +1138,32 @@ flowchart LR
 ```
 
 ### Phase 9: Keyboard navigation
+
+**Purpose:** move around the tree without the mouse, following section 5.
+
+**Requirements**
+- R9.1 Left goes to the parent. Right goes to the active child, or the first child if none is active.
+- R9.2 Up / Down move between siblings and stop at the edges, without wrapping (Q8).
+- R9.3 Navigating to a sibling records it as the parent's active child.
+- R9.4 Keys are ignored while a text input is focused.
+- R9.5 The view centres on the newly selected node.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    U1[user root] -->|Right| A1[AI 1]
+    A1 -->|Left| U1
+    A1 -->|Down| A2["AI 2 (fork)"]
+    A2 -->|Up| A1
+    A2 -->|Right| U2["user child of AI 2"]
+```
+
+**Done when**
+- [ ] `navigate.test.ts` covers all four directions, root (Left returns null), leaf (Right returns null), first / last sibling (no wrap), and active-child memory.
+- [ ] Manual check: arrows move the selection and the view follows. Typing arrows inside a user node only moves the text cursor.
+
+**Steps**
 
 **S52. Create `features/workbench/navigation/navigate.ts`** (pure, plus tests): `(graph, nodeId, direction) -> nodeId | null`. It implements the rules in section 5, including stopping at the edges.
 
@@ -842,6 +1186,32 @@ flowchart LR
 ```
 
 ### Phase 10: Secondary
+
+**Purpose:** see a selected node in full, and switch between conversations.
+
+**Requirements**
+- R10.1 The context bar shows the selected node uncapped, as markdown, and updates live while that node streams.
+- R10.2 The sidebar lists graphs with the most recently updated first, has a new-graph button, and clicking a graph switches the workbench to it.
+- R10.3 Switching graphs doesn't interrupt streams running in other graphs. Their results land in the right graph.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    selectionStore --> ContextBar
+    graphStore --> ContextBar
+    graphStore --> GraphList
+    GraphList -->|"setActiveGraph / createGraph"| graphStore
+    graphStore --> Workbench
+```
+
+**Done when**
+- [ ] Selecting a truncated node shows its full text in the context bar, and that text grows live during streaming.
+- [ ] Creating a second graph lists it at the top, and switching back restores the first graph intact.
+- [ ] Starting a stream, switching graphs, and returning shows the completed response in the original graph.
+- [ ] Every checklist from P0 to P9 still passes (regression).
+
+**Steps**
 
 **S54. Create `features/context-bar/ContextBar.tsx`**: full, uncapped render of the selected node.
 
@@ -891,3 +1261,5 @@ flowchart LR
 - ~~Q25: State library~~ RESOLVED: zustand.
 - ~~Q26: Package manager~~ RESOLVED: npm.
 - ~~Q27: Tests~~ RESOLVED: vitest, pure modules only.
+- Q28: Some Done-when checks propose tests outside "pure modules only" (Q27): the `AiSdkProvider` stream mapping (P5), `SettingsStore` with `safeStorage` stubbed (P6), and the no-key-leak check on `SettingsService` (P6). Keep them, or switch those checks to manual?
+- Q29: Done-when checks also add two lint rules not in S2: `ai` / `@ai-sdk/*` only in `AiSdkProvider.ts`, and `ipcRenderer` / `ipcMain` only in their single files. Fold them into S2?
