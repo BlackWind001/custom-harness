@@ -2,38 +2,38 @@
 name: GUI Agent Harness
 overview: "Desktop GUI agent harness: Electron + React Flow. A conversation is a graph of message nodes. Workbench comes first; context bar and sidebar come after."
 todos:
-  - id: scaffold
-    content: Scaffold Electron + React + React Flow app
+  - id: p0-tooling
+    content: "Phase 0 (S1-S5): tooling, secure window, CSP, composition root"
     status: pending
-  - id: model
-    content: Implement Graph/MessageNode model + in-memory GraphStore
+  - id: p1-shared
+    content: "Phase 1 (S6-S10): shared types + typed channel map"
     status: pending
-  - id: render
-    content: Derive React Flow nodes/edges from graph (dagre/elkjs auto-layout); user input + AI output node components
+  - id: p2-ipc
+    content: "Phase 2 (S11-S13): preload transport, window typing, typedIpc"
     status: pending
-  - id: stream
-    content: ChatChannel/ChatService streaming (append + final), auto-spawn user node on finish
+  - id: p3-graph
+    content: "Phase 3 (S14-S16): graphOperations, graphStore, selectionStore"
     status: pending
-  - id: cancel-retry
-    content: Cancel button (AbortSignal) + retry on errored AI node (same node)
+  - id: p4-render
+    content: "Phase 4 (S17-S28): flow derivation, layout, node components, Workbench, AppLayout"
     status: pending
-  - id: providers
-    content: LLMProvider interface + AiSdkProvider (Anthropic, OpenAI), curated model list; /model dropdown
+  - id: p5-llm
+    content: "Phase 5 (S29-S31): modelCatalog, LLMProvider, AiSdkProvider"
     status: pending
-  - id: keys
-    content: Settings modal (keys + default model) + safeStorage store in userData (main only)
+  - id: p6-settings
+    content: "Phase 6 (S32-S41): SettingsStore/Service, ModelService, channels, settings UI, minimal sidebar"
     status: pending
-  - id: nav
-    content: Keyboard navigation
+  - id: p7-chat
+    content: "Phase 7 (S42-S49): StreamSession, ChatService, ChatChannel, DeltaBatcher, applyChatEvent, ChatController"
     status: pending
-  - id: cap
-    content: Node size cap
+  - id: p8-model-picker
+    content: "Phase 8 (S50-S51): /model slash command + ModelPicker"
     status: pending
-  - id: contextbar
-    content: Context bar (secondary)
+  - id: p9-nav
+    content: "Phase 9 (S52-S53): keyboard navigation"
     status: pending
-  - id: sidebar
-    content: Sidebar (secondary)
+  - id: p10-secondary
+    content: "Phase 10 (S54-S56): ContextBar, GraphList"
     status: pending
 isProject: false
 ---
@@ -114,7 +114,7 @@ flowchart LR
 - Up/Down navigation is identical in both cases (moves between siblings).
 - When an AI node ends `ready` or `aborted`, an empty user node (`idle`) auto-spawns as its child and inherits the model. On `error`, nothing spawns.
 - Retry on an `error` or `aborted` AI node: **reuses the same node**. Content and error are cleared, the status goes back to `submitted`, and it gets the user node's current model.
-  - If an `aborted` node already has an auto-spawned user child, retrying it keeps that child only if it is still empty (`idle`). Otherwise the retry has to fork (Q23).
+  - If an `aborted` node already has an auto-spawned user child, retrying it reuses the node only if that child is still empty (`idle`). Otherwise retry **creates a new AI sibling** (fork) with the user node's current model, and the original node and its child stay untouched.
 
 ## 4. Workbench Engine
 
@@ -287,6 +287,582 @@ v1 is text-only (`content: string`). Decided direction for later:
 - Keep `Record<id, Graph>` as the source of truth and display `Object.values().sort(by updatedAt desc)`. Bumping `updatedAt` on activity moves a chat to the top. You don't need a separate queue structure.
 - Hosts the settings CTA (4h).
 
+## 9. Execution Steps
+
+Decided: electron-vite, TypeScript strict, zustand, vitest (pure modules), npm, dagre, react-markdown.
+
+### 9.0 Folder structure
+
+```
+src/
+  shared/                         # pure TS, no electron/react imports; used by all 3 processes
+    types/  graph.ts  model.ts  chat.ts  settings.ts
+    ipc/    channels.ts
+  main/
+    index.ts                      # composition root only
+    window/   createMainWindow.ts
+    ipc/      typedIpc.ts
+    llm/      LLMProvider.ts  AiSdkProvider.ts  modelCatalog.ts
+    settings/ SettingsStore.ts  SettingsService.ts
+    models/   ModelService.ts
+    chat/     StreamSession.ts  ChatService.ts
+  preload/
+    index.ts
+  renderer/
+    index.html
+    src/
+      main.tsx  App.tsx
+      types/    window.d.ts
+      ipc/      ChatChannel.ts  SettingsChannel.ts  ModelChannel.ts
+      store/    graphOperations.ts  graphStore.ts  selectionStore.ts  settingsStore.ts
+      chat/     DeltaBatcher.ts  applyChatEvent.ts  ChatController.ts
+      components/ Markdown.tsx
+      layout/   AppLayout.tsx
+      features/
+        workbench/
+          Workbench.tsx
+          flow/       toFlowElements.ts  computeLayout.ts  nodeDimensions.ts
+          nodes/      UserInputNode.tsx  AIOutputNode.tsx  NodeStatusBadge.tsx  CappedContent.tsx  NodeActions.tsx
+          model-picker/ ModelPicker.tsx  useSlashCommand.ts
+          navigation/ navigate.ts  useKeyboardNavigation.ts
+        settings/   SettingsModal.tsx  ProviderKeyField.tsx  DefaultModelSelect.tsx
+        sidebar/    Sidebar.tsx  GraphList.tsx
+        context-bar/ ContextBar.tsx
+```
+
+Rules: `shared/` never imports from main or renderer. Only `renderer/src/ipc/*` touches `window.ipc`, and only `main/ipc/typedIpc.ts` touches `ipcMain` / `webContents.send`. Pure logic (`graphOperations`, `navigate`, `toFlowElements`, `computeLayout`, `DeltaBatcher`, `StreamSession`) gets unit tests.
+
+---
+
+### Phase 0: Tooling
+
+**S1. Scaffold electron-vite (React + TS)**: replaces the placeholder `package.json`. One build tool for main, preload and renderer.
+
+**S2. Configure TS strict, path aliases, ESLint, Prettier, vitest**: `tsconfig.*.json` (node + web), aliases `@shared`, `@renderer`. Lint rules that matter: `no-explicit-any`, `consistent-type-imports`, and `no-restricted-imports` (blocks `electron` imports in renderer/shared).
+
+```mermaid
+flowchart LR
+    tsconfig["tsconfig.node / tsconfig.web"] --> mainProc[main + preload]
+    tsconfig --> rendererProc[renderer]
+    eslint[eslint config] -->|"no-restricted-imports"| sharedDir[shared]
+    vitest[vitest config] --> pureModules[pure modules]
+```
+
+**S3. Create `main/window/createMainWindow.ts`** (function): creates the `BrowserWindow` with the security defaults `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, and sets the preload path.
+
+```mermaid
+flowchart LR
+    mainIndex["main/index.ts"] --> createMainWindow
+    createMainWindow -->|preload path| preloadIndex["preload/index.ts"]
+    createMainWindow -->|loads| indexHtml["renderer/index.html"]
+```
+
+**S4. Create `renderer/index.html`**: adds a strict CSP: `default-src 'self'`, with `style-src 'self' 'unsafe-inline'` for React Flow's inline styles.
+
+```mermaid
+flowchart LR
+    createMainWindow --> indexHtml["index.html (CSP)"]
+    indexHtml --> mainTsx["src/main.tsx"]
+```
+
+**S5. Create `main/index.ts`** (composition root): app lifecycle plus wiring services together. It holds no logic of its own and grows in later steps.
+
+```mermaid
+flowchart LR
+    electronApp[Electron app ready] --> mainIndex["main/index.ts"]
+    mainIndex --> createMainWindow
+    mainIndex -.->|later| services["Settings / Model / Chat services"]
+```
+
+### Phase 1: Shared types and contracts
+
+**S6. Create `shared/types/graph.ts`**: `MessageNode`, `Graph`, `NodeStatus`. This is the single definition of the data model (section 3).
+
+```mermaid
+flowchart LR
+    graphTypes["shared/types/graph.ts"] --> graphOperations
+    graphTypes --> graphStore
+    graphTypes --> toFlowElements
+    graphTypes --> navigate
+```
+
+**S7. Create `shared/types/model.ts`**: `ModelRef`, `ModelInfo`, `ProviderId`.
+
+```mermaid
+flowchart LR
+    modelTypes["shared/types/model.ts"] --> graphTypes["graph.ts (MessageNode.model)"]
+    modelTypes --> LLMProvider
+    modelTypes --> ModelPicker
+```
+
+**S8. Create `shared/types/chat.ts`**: `Msg`, `StreamEvent` (provider to ChatService), `ChatStartRequest`, and `ChatEvent` (main to renderer: `append`, `final`, `error`, `aborted`, each with `nodeId` + `seq`).
+
+```mermaid
+flowchart LR
+    chatTypes["shared/types/chat.ts"] --> LLMProvider
+    chatTypes --> StreamSession
+    chatTypes --> ChatChannel
+    chatTypes --> applyChatEvent
+```
+
+**S9. Create `shared/types/settings.ts`**: `SettingsSnapshot` = `{ hasKey: Record<ProviderId, boolean>; defaultModel: ModelRef | null }`. It never contains keys.
+
+```mermaid
+flowchart LR
+    settingsTypes["shared/types/settings.ts"] --> SettingsService
+    settingsTypes --> SettingsChannel
+    settingsTypes --> settingsStore
+```
+
+**S10. Create `shared/ipc/channels.ts`**: the typed channel map. Invoke channels: `chat:start`, `chat:abort`, `settings:get`, `settings:setKey`, `settings:clearKey`, `settings:setDefaultModel`, `models:list`. Event channels: `chat:event`. It also exports the allowlist arrays used by preload.
+
+```mermaid
+flowchart LR
+    channels["shared/ipc/channels.ts"] --> preload["preload/index.ts (allowlist)"]
+    channels --> typedIpc["main/ipc/typedIpc.ts"]
+    channels --> rendererChannels["renderer/src/ipc/*Channel"]
+```
+
+### Phase 2: IPC plumbing
+
+**S11. Create `preload/index.ts`**: exposes `window.ipc = { invoke, on }` via `contextBridge`. Rejects channels not in the allowlist. `on` returns an unsubscribe function.
+
+```mermaid
+flowchart LR
+    rendererChannels["renderer *Channel classes"] --> windowIpc["window.ipc"]
+    windowIpc --> preloadIndex["preload/index.ts"]
+    preloadIndex -->|allowlist check| channels
+    preloadIndex --> ipcRenderer
+```
+
+**S12. Create `renderer/src/types/window.d.ts`**: types `window.ipc` against the channel map, so wrong channel names or payloads fail at compile time.
+
+```mermaid
+flowchart LR
+    channels --> windowDts["window.d.ts"]
+    windowDts --> rendererChannels["renderer *Channel classes"]
+```
+
+**S13. Create `main/ipc/typedIpc.ts`** (functions `handle`, `sendEvent`): typed wrappers over `ipcMain.handle` and `webContents.send`. They're the only main-side IPC touchpoint.
+
+```mermaid
+flowchart LR
+    services["Chat / Settings / Model services"] --> typedIpc
+    typedIpc --> ipcMain
+    typedIpc --> webContents["webContents.send"]
+    channels --> typedIpc
+```
+
+### Phase 3: Graph state (renderer)
+
+**S14. Create `store/graphOperations.ts`** (pure functions, plus tests). Operations:
+- `createGraph(defaultModel)`, `addAssistantChild`, `addUserChild`
+- `updateContent`, `appendContent`, `setStatus`
+- `resetForRetry`, `canRetryInPlace` (false when an aborted node's child is no longer `idle`), `setUserModel`
+- `buildHistory` (walks parents to the root), `resolveInheritedModel`
+
+Every alternation rule from 3a lives here and only here.
+
+```mermaid
+flowchart LR
+    graphOperations --> graphTypes["shared/types/graph.ts"]
+    graphStore --> graphOperations
+    ChatController -->|buildHistory| graphOperations
+    tests["graphOperations.test.ts"] --> graphOperations
+```
+
+**S15. Create `store/graphStore.ts`** (zustand): holds `graphs` + `activeGraphId`. Its actions are thin wrappers that apply `graphOperations`. No logic beyond that.
+
+```mermaid
+flowchart LR
+    graphStore --> graphOperations
+    Workbench -->|select| graphStore
+    applyChatEvent -->|mutate| graphStore
+    ChatController -->|mutate| graphStore
+    Sidebar -.->|later| graphStore
+```
+
+**S16. Create `store/selectionStore.ts`** (zustand): `selectedNodeId` only. It's UI state, kept out of graph data.
+
+```mermaid
+flowchart LR
+    useKeyboardNavigation -->|set| selectionStore
+    Workbench -->|"click: set"| selectionStore
+    ContextBar -.->|read| selectionStore
+```
+
+### Phase 4: Workbench rendering
+
+**S17. Create `features/workbench/flow/nodeDimensions.ts`**: node width / max-height constants. Layout and `CappedContent` share them, so the two never disagree.
+
+```mermaid
+flowchart LR
+    nodeDimensions --> computeLayout
+    nodeDimensions --> CappedContent
+```
+
+**S18. Create `features/workbench/flow/toFlowElements.ts`** (pure, plus tests): `Graph` -> React Flow `nodes[]` + `edges[]` (`parentId -> id`).
+
+```mermaid
+flowchart LR
+    Workbench --> toFlowElements
+    toFlowElements --> graphTypes
+    toFlowElements --> computeLayout
+```
+
+**S19. Create `features/workbench/flow/computeLayout.ts`** (pure, plus tests): dagre, left-to-right, assigns positions.
+
+```mermaid
+flowchart LR
+    toFlowElements --> computeLayout
+    computeLayout --> dagre
+    computeLayout --> nodeDimensions
+```
+
+**S20. Create `components/Markdown.tsx`**: renders markdown via react-markdown, with **no raw HTML** (closes the XSS path from LLM output).
+
+```mermaid
+flowchart LR
+    AIOutputNode --> Markdown
+    ContextBar -.-> Markdown
+```
+
+**S21. Create `features/workbench/nodes/CappedContent.tsx`**: clamps children to max size, shows the head, fade + "truncated" indicator.
+
+```mermaid
+flowchart LR
+    UserInputNode --> CappedContent
+    AIOutputNode --> CappedContent
+    CappedContent --> nodeDimensions
+```
+
+**S22. Create `features/workbench/nodes/NodeStatusBadge.tsx`**: renders a `NodeStatus` visually.
+
+```mermaid
+flowchart LR
+    AIOutputNode --> NodeStatusBadge
+    NodeStatusBadge --> graphTypes["NodeStatus"]
+```
+
+**S23. Create `features/workbench/nodes/NodeActions.tsx`**: stop / retry buttons, shown according to status. Purely presentational: it gets callbacks as props.
+
+```mermaid
+flowchart LR
+    AIOutputNode --> NodeActions
+    NodeActions -->|onStop / onRetry| AIOutputNode
+```
+
+**S24. Create `features/workbench/nodes/UserInputNode.tsx`**: multi-line input, submits on send. It shows the model label. Draft text goes to the store.
+
+```mermaid
+flowchart LR
+    Workbench -->|nodeTypes| UserInputNode
+    UserInputNode -->|draft| graphStore
+    UserInputNode --> CappedContent
+    UserInputNode -.->|"send (S49)"| ChatController
+```
+
+**S25. Create `features/workbench/nodes/AIOutputNode.tsx`**: renders content, status and actions.
+
+```mermaid
+flowchart LR
+    Workbench -->|nodeTypes| AIOutputNode
+    AIOutputNode --> CappedContent
+    AIOutputNode --> Markdown
+    AIOutputNode --> NodeStatusBadge
+    AIOutputNode --> NodeActions
+    AIOutputNode -.->|"stop / retry (S49)"| ChatController
+```
+
+**S26. Create `features/workbench/Workbench.tsx`**: the React Flow canvas. It reads the active graph, derives elements and registers `nodeTypes`.
+
+```mermaid
+flowchart LR
+    AppLayout --> Workbench
+    Workbench --> graphStore
+    Workbench --> toFlowElements
+    Workbench --> UserInputNode
+    Workbench --> AIOutputNode
+    Workbench --> selectionStore
+```
+
+**S27. Create `layout/AppLayout.tsx`**: a three-region shell (sidebar | workbench | context bar). Layout only.
+
+```mermaid
+flowchart LR
+    App --> AppLayout
+    AppLayout --> Sidebar
+    AppLayout --> Workbench
+    AppLayout --> ContextBar
+```
+
+**S28. Create `renderer/src/main.tsx` + `App.tsx`**: React root. `App` creates the initial graph on mount and renders `AppLayout`.
+
+```mermaid
+flowchart LR
+    indexHtml --> mainTsx["main.tsx"]
+    mainTsx --> App
+    App --> AppLayout
+    App -->|createGraph| graphStore
+```
+
+### Phase 5: LLM layer (main)
+
+**S29. Create `main/llm/modelCatalog.ts`**: the curated static model list per provider (Q17).
+
+```mermaid
+flowchart LR
+    AiSdkProvider -->|listModels| modelCatalog
+```
+
+**S30. Create `main/llm/LLMProvider.ts`** (interface): the single swap point for the SDK (4g).
+
+```mermaid
+flowchart LR
+    ChatService --> LLMProvider
+    ModelService --> LLMProvider
+    AiSdkProvider -->|implements| LLMProvider
+```
+
+**S31. Create class `AiSdkProvider`** (`main/llm/AiSdkProvider.ts`): implements `LLMProvider` with the AI SDK. It's the only file that imports `ai` / `@ai-sdk/*`, and it maps SDK stream parts to our `StreamEvent`. Keys come from an injected `getKey(provider)` function, so it has no dependency on `SettingsStore`.
+
+```mermaid
+flowchart LR
+    AiSdkProvider -->|implements| LLMProvider
+    AiSdkProvider --> aiSdk["ai + @ai-sdk/anthropic + @ai-sdk/openai"]
+    AiSdkProvider --> modelCatalog
+    mainIndex["main/index.ts"] -->|"inject getKey"| AiSdkProvider
+```
+
+### Phase 6: Settings and keys
+
+**S32. Create class `SettingsStore`** (`main/settings/SettingsStore.ts`): owns the encrypted settings file in `userData`. It handles reads and writes, `safeStorage` encrypt/decrypt, and an in-memory cache. Kept separate from IPC so it's testable and reusable by `AiSdkProvider` (`getKey`).
+
+```mermaid
+flowchart LR
+    SettingsService --> SettingsStore
+    mainIndex -->|getKey| SettingsStore
+    SettingsStore --> safeStorage
+    SettingsStore --> settingsFile[("userData/settings.json")]
+```
+
+**S33. Create class `SettingsService`** (`main/settings/SettingsService.ts`): registers the `settings:*` handlers. It returns only a `SettingsSnapshot`, never keys.
+
+```mermaid
+flowchart LR
+    mainIndex -->|register| SettingsService
+    SettingsService --> typedIpc
+    SettingsService --> SettingsStore
+```
+
+**S34. Create class `ModelService`** (`main/models/ModelService.ts`): registers `models:list`. It returns `provider.listModels()` filtered to providers with keys. It's its own class because model listing is neither chat nor settings.
+
+```mermaid
+flowchart LR
+    mainIndex -->|register| ModelService
+    ModelService --> typedIpc
+    ModelService --> LLMProvider
+    ModelService -->|hasKey| SettingsStore
+```
+
+**S35. Create classes `SettingsChannel` + `ModelChannel`** (`renderer/src/ipc/`): static-method wrappers over `window.ipc`, one per communication (4c).
+
+```mermaid
+flowchart LR
+    settingsStore --> SettingsChannel
+    ModelPicker --> ModelChannel
+    DefaultModelSelect --> ModelChannel
+    SettingsChannel --> windowIpc["window.ipc"]
+    ModelChannel --> windowIpc
+```
+
+**S36. Create `store/settingsStore.ts`** (zustand): mirrors the `SettingsSnapshot` for the UI. Its actions call `SettingsChannel` and refresh the snapshot.
+
+```mermaid
+flowchart LR
+    SettingsModal --> settingsStore
+    App -->|"load on mount"| settingsStore
+    settingsStore --> SettingsChannel
+```
+
+**S37. Create `features/settings/ProviderKeyField.tsx`**: one provider's key input with a set / not-set indicator and clear. Write-only.
+
+```mermaid
+flowchart LR
+    SettingsModal --> ProviderKeyField
+    ProviderKeyField -->|"setKey / clearKey"| settingsStore
+```
+
+**S38. Create `features/settings/DefaultModelSelect.tsx`**: picks the global default model.
+
+```mermaid
+flowchart LR
+    SettingsModal --> DefaultModelSelect
+    DefaultModelSelect --> ModelChannel
+    DefaultModelSelect -->|setDefaultModel| settingsStore
+```
+
+**S39. Create `features/settings/SettingsModal.tsx`**: the modal shell that composes the fields above.
+
+```mermaid
+flowchart LR
+    Sidebar -->|open| SettingsModal
+    SettingsModal --> ProviderKeyField
+    SettingsModal --> DefaultModelSelect
+```
+
+**S40. Create `features/sidebar/Sidebar.tsx`** (minimal): settings CTA only for now. The graph list comes in S55.
+
+```mermaid
+flowchart LR
+    AppLayout --> Sidebar
+    Sidebar --> SettingsModal
+    Sidebar -.->|later| GraphList
+```
+
+**S41. Wire settings into `main/index.ts`**: instantiate `SettingsStore`, `AiSdkProvider(getKey)`, `SettingsService`, `ModelService`.
+
+```mermaid
+flowchart LR
+    mainIndex --> SettingsStore
+    mainIndex --> AiSdkProvider
+    mainIndex --> SettingsService
+    mainIndex --> ModelService
+```
+
+### Phase 7: Chat streaming
+
+**S42. Create class `StreamSession`** (`main/chat/StreamSession.ts`, plus tests): one per in-flight AI node. It owns the `AbortController`, the original-copy buffer and the `seq` counter. It consumes the provider stream and emits `ChatEvent`s through a callback. Isolating per-request state is what makes concurrent streams (Q14) trivial.
+
+```mermaid
+flowchart LR
+    ChatService -->|"create / abort"| StreamSession
+    StreamSession --> LLMProvider
+    StreamSession -->|"emit ChatEvent"| ChatService
+```
+
+**S43. Create class `ChatService`** (`main/chat/ChatService.ts`): registers `chat:start` / `chat:abort` and keeps `Map<nodeId, StreamSession>`. It forwards events to the sender's `webContents` and removes the session when it ends.
+
+```mermaid
+flowchart LR
+    mainIndex -->|register| ChatService
+    ChatService --> typedIpc
+    ChatService --> StreamSession
+    ChatService -->|"chat:event"| rendererProc[renderer]
+```
+
+**S44. Wire `ChatService` into `main/index.ts`**.
+
+```mermaid
+flowchart LR
+    mainIndex --> ChatService
+    ChatService --> AiSdkProvider
+```
+
+**S45. Create class `ChatChannel`** (`renderer/src/ipc/ChatChannel.ts`): static `start`, `abort`, `subscribe(nodeId, handler)`. It holds one `chat:event` listener and dispatches by `nodeId` (4c).
+
+```mermaid
+flowchart LR
+    ChatController --> ChatChannel
+    ChatChannel --> windowIpc["window.ipc"]
+    ChatChannel -->|"per-node handler"| ChatController
+```
+
+**S46. Create class `DeltaBatcher`** (`renderer/src/chat/DeltaBatcher.ts`, plus tests): buffers `append` deltas per node and flushes once per animation frame. It also validates `seq` and flags gaps (4f). It's a class because it holds per-node buffers and the scheduled frame.
+
+```mermaid
+flowchart LR
+    ChatController -->|append events| DeltaBatcher
+    DeltaBatcher -->|"flush(nodeId, text)"| applyChatEvent
+```
+
+**S47. Create `renderer/src/chat/applyChatEvent.ts`** (function): maps one `ChatEvent` to store mutations. On `final` it replaces the content and sets `ready`. On `error` it sets the error. On `aborted` it keeps the partial content. On `ready` / `aborted` it auto-spawns the user child (Q21).
+
+```mermaid
+flowchart LR
+    DeltaBatcher --> applyChatEvent
+    ChatController -->|"final / error / aborted"| applyChatEvent
+    applyChatEvent --> graphStore
+```
+
+**S48. Create class `ChatController`** (`renderer/src/chat/ChatController.ts`): the renderer-side orchestrator for the commands `send(userNodeId)`, `stop(aiNodeId)` and `retry(aiNodeId)`. It builds history, creates or resets the AI node, subscribes, and starts. `retry` resets in place if `canRetryInPlace`, and otherwise creates a new AI sibling (3a). It's a class because it holds active subscriptions and owns the `DeltaBatcher` instance.
+
+```mermaid
+flowchart LR
+    UserInputNode -->|send| ChatController
+    AIOutputNode -->|"stop / retry"| ChatController
+    ChatController -->|buildHistory, addAssistantChild| graphStore
+    ChatController --> ChatChannel
+    ChatController --> DeltaBatcher
+    ChatController --> applyChatEvent
+```
+
+**S49. Wire `UserInputNode` send and `AIOutputNode` stop / retry to `ChatController`**: replaces the dashed links from S24 / S25.
+
+### Phase 8: Model selection
+
+**S50. Create `features/workbench/model-picker/useSlashCommand.ts`** (hook): detects `/model` in the input and exposes open/close state. Detection only.
+
+```mermaid
+flowchart LR
+    UserInputNode --> useSlashCommand
+    useSlashCommand -->|open| ModelPicker
+```
+
+**S51. Create `features/workbench/model-picker/ModelPicker.tsx`**: a dropdown of `models:list`. `onSelect` calls `graphStore.setUserModel`. If the user node is non-leaf, it then calls `ChatController.send` (fork, 4g).
+
+```mermaid
+flowchart LR
+    UserInputNode --> ModelPicker
+    ModelPicker --> ModelChannel
+    ModelPicker -->|setUserModel| graphStore
+    ModelPicker -->|"non-leaf: send"| ChatController
+```
+
+### Phase 9: Keyboard navigation
+
+**S52. Create `features/workbench/navigation/navigate.ts`** (pure, plus tests): `(graph, nodeId, direction) -> nodeId | null`. It implements the rules in section 5, including stopping at the edges.
+
+```mermaid
+flowchart LR
+    useKeyboardNavigation --> navigate
+    navigate --> graphTypes
+    tests["navigate.test.ts"] --> navigate
+```
+
+**S53. Create `features/workbench/navigation/useKeyboardNavigation.ts`** (hook): listens for arrow keys when no input is focused. It calls `navigate`, updates the selection and `activeChildId`, and centres the view.
+
+```mermaid
+flowchart LR
+    Workbench --> useKeyboardNavigation
+    useKeyboardNavigation --> navigate
+    useKeyboardNavigation --> selectionStore
+    useKeyboardNavigation -->|setActiveChild| graphStore
+    useKeyboardNavigation -->|setCenter| reactFlow[React Flow instance]
+```
+
+### Phase 10: Secondary
+
+**S54. Create `features/context-bar/ContextBar.tsx`**: full, uncapped render of the selected node.
+
+```mermaid
+flowchart LR
+    AppLayout --> ContextBar
+    ContextBar --> selectionStore
+    ContextBar --> graphStore
+    ContextBar --> Markdown
+```
+
+**S55. Create `features/sidebar/GraphList.tsx`**: lists graphs sorted by `updatedAt`, a new-graph button, and switches `activeGraphId`.
+
+```mermaid
+flowchart LR
+    Sidebar --> GraphList
+    GraphList --> graphStore
+```
+
+**S56. Mount `GraphList` in `Sidebar`**.
+
 ## Open Questions
 - ~~Q1: Layout direction~~ RESOLVED: left-to-right.
 - ~~Q2: Node creation rules~~ RESOLVED: strict alternation (3a).
@@ -310,6 +886,8 @@ v1 is text-only (`content: string`). Decided direction for later:
 - ~~Q20: Tools representation~~ RESOLVED: one AI node per agent turn, `parts[]`, post-v1 (4i).
 - ~~Q21: Auto-spawn~~ RESOLVED: on `ready` and `aborted`.
 - ~~Q22: Retry aborted~~ RESOLVED: same as error, reuse the node.
-- Q23: Retrying an `aborted` node whose spawned user child already has typed or sent content. Rewriting the AI node would make that child's conversation history stale. Options:
-  - (a) Retry creates a new AI sibling (fork) in this case only (suggested).
-  - (b) Disable retry once the child has content.
+- ~~Q23: Retry aborted node with a non-empty child~~ RESOLVED: create a new AI sibling, in this case only (S14, S48).
+- ~~Q24: Build tooling~~ RESOLVED: electron-vite.
+- ~~Q25: State library~~ RESOLVED: zustand.
+- ~~Q26: Package manager~~ RESOLVED: npm.
+- ~~Q27: Tests~~ RESOLVED: vitest, pure modules only.
