@@ -5,35 +5,32 @@ todos:
   - id: p0-tooling
     content: "Phase 0 (S1-S5): tooling, secure window, CSP, composition root"
     status: pending
-  - id: p1-shared
-    content: "Phase 1 (S6-S10): shared types + typed channel map"
+  - id: p1-graph
+    content: "Phase 1 (S6-S9): graph types, graphOperations, graphStore, selectionStore"
     status: pending
-  - id: p2-ipc
-    content: "Phase 2 (S11-S13): preload transport, window typing, typedIpc"
+  - id: p2-render
+    content: "Phase 2 (S10-S21): flow derivation, layout, node components, Workbench, AppLayout"
     status: pending
-  - id: p3-graph
-    content: "Phase 3 (S14-S16): graphOperations, graphStore, selectionStore"
+  - id: p3-llm
+    content: "Phase 3 (S22-S25): LLM types, modelCatalog, LLMProvider, AiSdkProvider"
     status: pending
-  - id: p4-render
-    content: "Phase 4 (S17-S28): flow derivation, layout, node components, Workbench, AppLayout"
+  - id: p4-ipc
+    content: "Phase 4 (S26-S29): channel map scaffold, preload transport, window typing, typedIpc"
     status: pending
-  - id: p5-llm
-    content: "Phase 5 (S29-S31): modelCatalog, LLMProvider, AiSdkProvider"
+  - id: p5-settings
+    content: "Phase 5 (S30-S40): settings types + channels, SettingsStore/Service, ModelService, renderer channels, settings UI, minimal sidebar"
     status: pending
-  - id: p6-settings
-    content: "Phase 6 (S32-S41): SettingsStore/Service, ModelService, channels, settings UI, minimal sidebar"
+  - id: p6-chat
+    content: "Phase 6 (S41-S49): chat event types + channels, StreamSession, ChatService, ChatChannel, DeltaBatcher, applyChatEvent, ChatController"
     status: pending
-  - id: p7-chat
-    content: "Phase 7 (S42-S49): StreamSession, ChatService, ChatChannel, DeltaBatcher, applyChatEvent, ChatController"
+  - id: p7-model-picker
+    content: "Phase 7 (S50-S51): /model slash command + ModelPicker"
     status: pending
-  - id: p8-model-picker
-    content: "Phase 8 (S50-S51): /model slash command + ModelPicker"
+  - id: p8-nav
+    content: "Phase 8 (S52-S53): keyboard navigation"
     status: pending
-  - id: p9-nav
-    content: "Phase 9 (S52-S53): keyboard navigation"
-    status: pending
-  - id: p10-secondary
-    content: "Phase 10 (S54-S56): ContextBar, GraphList"
+  - id: p9-secondary
+    content: "Phase 9 (S54-S56): ContextBar, GraphList"
     status: pending
 isProject: false
 ---
@@ -336,27 +333,35 @@ Rules: `shared/` never imports from main or renderer. Only `renderer/src/ipc/*` 
 
 Each phase has a **Purpose**, **Requirements** (R-numbers), a diagram of **what exists after the phase**, and a **Done when** checklist. A phase is only started once the previous phase's checklist passes.
 
+**Types are built with the part that needs them.** There is no up-front contracts phase. Each phase's first step creates or extends the `shared/` types (and channel map entries) that phase uses, and nothing else. A type is only added when its first consumer is built in the same phase.
+
 ```mermaid
 flowchart LR
-    P0["P0 Tooling"] --> P1["P1 Contracts"]
-    P1 --> P2["P2 IPC"]
-    P1 --> P3["P3 Graph state"]
-    P3 --> P4["P4 Workbench UI"]
-    P1 --> P5["P5 LLM layer"]
-    P2 --> P6["P6 Settings + keys"]
+    P0["P0 Tooling"] --> P1["P1 Graph state"]
+    P1 --> P2["P2 Workbench UI"]
+    P0 --> P3["P3 LLM layer"]
+    P0 --> P4["P4 IPC transport"]
+    P3 --> P5["P5 Settings + keys"]
+    P4 --> P5
+    P2 --> P6["P6 Chat streaming"]
     P5 --> P6
-    P4 --> P7["P7 Chat streaming"]
-    P6 --> P7
-    P7 --> P8["P8 Model picker"]
-    P4 --> P9["P9 Keyboard nav"]
-    P4 --> P10["P10 Context bar + sidebar"]
+    P6 --> P7["P7 Model picker"]
+    P2 --> P8["P8 Keyboard nav"]
+    P2 --> P9["P9 Context bar + sidebar"]
 ```
 
+Where each `shared/` file is created or extended:
+- `types/graph.ts`, plus `types/model.ts` (`ModelRef`, `ProviderId`): P1 (S6)
+- `types/model.ts` + `ModelInfo`, and `types/chat.ts` (`Msg`, `StreamEvent`): P3 (S22)
+- `ipc/channels.ts` (map scaffold, no channels yet): P4 (S26)
+- `types/settings.ts`, plus `settings:*` / `models:list` channels: P5 (S30)
+- `types/chat.ts` + `ChatStartRequest`, `ChatEvent`, plus `chat:*` channels: P6 (S41)
+
 Milestones the user can feel:
-- After P4: you can see and type into a conversation tree (no AI yet).
-- After P6: you can save API keys and pick a default model.
-- After P7: v1 core works end to end (send, stream, stop, retry, forks).
-- After P10: v1 complete.
+- After P2: you can see and type into a conversation tree (no AI yet).
+- After P5: you can save API keys and pick a default model.
+- After P6: v1 core works end to end (send, stream, stop, retry, forks).
+- After P9: v1 complete.
 
 ---
 
@@ -428,155 +433,19 @@ flowchart LR
     mainIndex -.->|later| services["Settings / Model / Chat services"]
 ```
 
-### Phase 1: Shared types and contracts
+### Phase 1: Graph state (renderer)
 
-**Purpose:** one compile-time contract for the data model and for every message between main and renderer, written before any implementation, so both sides are built against the same shapes.
-
-**Requirements**
-- R1.1 Every domain type (graph, model, chat, settings) is defined exactly once, in `shared/`.
-- R1.2 Every IPC channel's name, payload and return type lives in one channel map. Preload allowlists are derived from it, not retyped.
-- R1.3 `shared/` has no runtime dependencies and imports nothing from main, renderer or electron.
-- R1.4 Settings types cannot carry key values (only `hasKey`).
-
-**What exists after this phase**
-
-```mermaid
-flowchart LR
-    subgraph sharedDir [shared]
-        types["types: graph, model, chat, settings"]
-        channels["ipc/channels.ts"]
-    end
-    types --> channels
-    sharedDir -.->|"used in P2+"| mainProc[main]
-    sharedDir -.->|"used in P2+"| preloadProc[preload]
-    sharedDir -.->|"used in P2+"| rendererProc[renderer]
-```
-
-**Done when**
-- [ ] `npm run typecheck` and `npm run lint` pass.
-- [ ] The channel map contains the 7 invoke channels and 1 event channel listed in S10, and nothing else.
-- [ ] No channel name string literal appears outside `channels.ts`.
-- [ ] No type in `settings.ts` has a field that can hold a key.
-
-**Steps**
-
-**S6. Create `shared/types/graph.ts`**: `MessageNode`, `Graph`, `NodeStatus`. This is the single definition of the data model (section 3).
-
-```mermaid
-flowchart LR
-    graphTypes["shared/types/graph.ts"] --> graphOperations
-    graphTypes --> graphStore
-    graphTypes --> toFlowElements
-    graphTypes --> navigate
-```
-
-**S7. Create `shared/types/model.ts`**: `ModelRef`, `ModelInfo`, `ProviderId`.
-
-```mermaid
-flowchart LR
-    modelTypes["shared/types/model.ts"] --> graphTypes["graph.ts (MessageNode.model)"]
-    modelTypes --> LLMProvider
-    modelTypes --> ModelPicker
-```
-
-**S8. Create `shared/types/chat.ts`**: `Msg`, `StreamEvent` (provider to ChatService), `ChatStartRequest`, and `ChatEvent` (main to renderer: `append`, `final`, `error`, `aborted`, each with `nodeId` + `seq`).
-
-```mermaid
-flowchart LR
-    chatTypes["shared/types/chat.ts"] --> LLMProvider
-    chatTypes --> StreamSession
-    chatTypes --> ChatChannel
-    chatTypes --> applyChatEvent
-```
-
-**S9. Create `shared/types/settings.ts`**: `SettingsSnapshot` = `{ hasKey: Record<ProviderId, boolean>; defaultModel: ModelRef | null }`. It never contains keys.
-
-```mermaid
-flowchart LR
-    settingsTypes["shared/types/settings.ts"] --> SettingsService
-    settingsTypes --> SettingsChannel
-    settingsTypes --> settingsStore
-```
-
-**S10. Create `shared/ipc/channels.ts`**: the typed channel map. Invoke channels: `chat:start`, `chat:abort`, `settings:get`, `settings:setKey`, `settings:clearKey`, `settings:setDefaultModel`, `models:list`. Event channels: `chat:event`. It also exports the allowlist arrays used by preload.
-
-```mermaid
-flowchart LR
-    channels["shared/ipc/channels.ts"] --> preload["preload/index.ts (allowlist)"]
-    channels --> typedIpc["main/ipc/typedIpc.ts"]
-    channels --> rendererChannels["renderer/src/ipc/*Channel"]
-```
-
-### Phase 2: IPC plumbing
-
-**Purpose:** a single secure, typed transport between renderer and main. After this phase, no other code ever touches raw IPC.
+**Purpose:** the conversation tree as plain data, with its types and every tree rule in one pure, tested module that knows nothing about the UI, IPC or LLMs.
 
 **Requirements**
-- R2.1 Preload exposes only `window.ipc = { invoke, on }`.
-- R2.2 Calls on channels outside the allowlist are rejected at runtime.
-- R2.3 `on` returns an unsubscribe function (no leaked listeners).
-- R2.4 A wrong channel name or payload is a compile error on both sides.
-- R2.5 Raw IPC APIs appear in exactly two files: `preload/index.ts` and `main/ipc/typedIpc.ts`.
-
-**What exists after this phase**
-
-```mermaid
-flowchart LR
-    futureChannels["renderer *Channel (P6, P7)"] -.-> windowIpc["window.ipc (typed)"]
-    windowIpc --> preloadIndex["preload: allowlist check"]
-    preloadIndex --> typedIpc["main typedIpc: handle / sendEvent"]
-    typedIpc -.-> futureServices["main services (P6, P7)"]
-    typedIpc -->|"chat:event"| windowIpc
-```
-
-**Done when**
-- [ ] Invoking a non-allowlisted channel from DevTools throws.
-- [ ] A `@ts-expect-error` type test proves a wrong channel or payload fails to compile.
-- [ ] Lint (`no-restricted-imports`) confirms `ipcRenderer` is only in preload and `ipcMain` / `webContents.send` only in `typedIpc.ts`.
-- Note: the first real round trip is verified in P6 (`settings:get`), since no handlers exist yet.
-
-**Steps**
-
-**S11. Create `preload/index.ts`**: exposes `window.ipc = { invoke, on }` via `contextBridge`. Rejects channels not in the allowlist. `on` returns an unsubscribe function.
-
-```mermaid
-flowchart LR
-    rendererChannels["renderer *Channel classes"] --> windowIpc["window.ipc"]
-    windowIpc --> preloadIndex["preload/index.ts"]
-    preloadIndex -->|allowlist check| channels
-    preloadIndex --> ipcRenderer
-```
-
-**S12. Create `renderer/src/types/window.d.ts`**: types `window.ipc` against the channel map, so wrong channel names or payloads fail at compile time.
-
-```mermaid
-flowchart LR
-    channels --> windowDts["window.d.ts"]
-    windowDts --> rendererChannels["renderer *Channel classes"]
-```
-
-**S13. Create `main/ipc/typedIpc.ts`** (functions `handle`, `sendEvent`): typed wrappers over `ipcMain.handle` and `webContents.send`. They're the only main-side IPC touchpoint.
-
-```mermaid
-flowchart LR
-    services["Chat / Settings / Model services"] --> typedIpc
-    typedIpc --> ipcMain
-    typedIpc --> webContents["webContents.send"]
-    channels --> typedIpc
-```
-
-### Phase 3: Graph state (renderer)
-
-**Purpose:** the conversation tree as plain data, with every tree rule in one pure, tested module that knows nothing about the UI, IPC or LLMs.
-
-**Requirements**
-- R3.1 A new graph has one root user node carrying the global default model.
-- R3.2 Strict alternation (3a): a user node only gets assistant children and vice versa. Violations are rejected.
-- R3.3 Forks are simply multiple children. Nothing is ever deleted.
-- R3.4 Content can be appended (streaming) or replaced (final). Status follows the lifecycle below.
-- R3.5 `buildHistory` returns only the root-to-node path, so sibling forks never leak into a prompt.
-- R3.6 Model inheritance follows Q18. Retry-in-place vs new sibling follows Q23.
-- R3.7 Stores are thin wrappers. Selection is UI state, kept apart from graph data.
+- R1.1 The graph types (`MessageNode`, `Graph`, `NodeStatus`, `ModelRef`, `ProviderId`) are created here, because the graph is their first consumer. Nothing else gets added to `shared/` in this phase.
+- R1.2 A new graph has one root user node carrying the global default model. Until P5 provides a real default, it's passed in by the caller.
+- R1.3 Strict alternation (3a): a user node only gets assistant children and vice versa. Violations are rejected.
+- R1.4 Forks are simply multiple children. Nothing is ever deleted.
+- R1.5 Content can be appended (streaming) or replaced (final). Status follows the lifecycle below.
+- R1.6 `buildHistory` returns only the root-to-node path of `MessageNode`s, so sibling forks never leak into a prompt. Converting that path to the LLM `Msg` type happens in P6, where `Msg` first matters.
+- R1.7 Model inheritance follows Q18. Retry-in-place vs new sibling follows Q23.
+- R1.8 Stores are thin wrappers. Selection is UI state, kept apart from graph data.
 
 **What exists after this phase** (AI node status lifecycle enforced by `graphOperations`)
 
@@ -597,14 +466,25 @@ stateDiagram-v2
 - [ ] `graphOperations.test.ts` covers every operation, including rejected alternation, `buildHistory` order on a forked tree, `resolveInheritedModel` across several levels, and both outcomes of `canRetryInPlace`.
 - [ ] `graphOperations.ts` imports no React, zustand or IPC code.
 - [ ] Every `graphStore` action is a one-line delegation to a `graphOperations` function.
+- [ ] `shared/` contains only `types/graph.ts` and `types/model.ts`, and `model.ts` contains only `ModelRef` and `ProviderId`.
 
 **Steps**
 
-**S14. Create `store/graphOperations.ts`** (pure functions, plus tests). Operations:
+**S6. Create `shared/types/graph.ts` + `shared/types/model.ts`**: `MessageNode`, `Graph`, `NodeStatus` (section 3, 4d) in `graph.ts`. `ModelRef` and `ProviderId` in `model.ts`, because `MessageNode.model` needs them. `ModelInfo` is added in P3.
+
+```mermaid
+flowchart LR
+    modelTypes["model.ts: ModelRef, ProviderId"] --> graphTypes["graph.ts: MessageNode, Graph, NodeStatus"]
+    graphTypes --> graphOperations
+    graphTypes --> graphStore
+    graphTypes -.->|"P2, P8"| laterUsers["toFlowElements, navigate"]
+```
+
+**S7. Create `store/graphOperations.ts`** (pure functions, plus tests). Operations:
 - `createGraph(defaultModel)`, `addAssistantChild`, `addUserChild`
 - `updateContent`, `appendContent`, `setStatus`
 - `resetForRetry`, `canRetryInPlace` (false when an aborted node's child is no longer `idle`), `setUserModel`
-- `buildHistory` (walks parents to the root), `resolveInheritedModel`
+- `buildHistory` (walks parents to the root, returns the `MessageNode` path), `resolveInheritedModel`
 
 Every alternation rule from 3a lives here and only here.
 
@@ -616,7 +496,7 @@ flowchart LR
     tests["graphOperations.test.ts"] --> graphOperations
 ```
 
-**S15. Create `store/graphStore.ts`** (zustand): holds `graphs` + `activeGraphId`. Its actions are thin wrappers that apply `graphOperations`. No logic beyond that.
+**S8. Create `store/graphStore.ts`** (zustand): holds `graphs` + `activeGraphId`. Its actions are thin wrappers that apply `graphOperations`. No logic beyond that.
 
 ```mermaid
 flowchart LR
@@ -627,7 +507,7 @@ flowchart LR
     Sidebar -.->|later| graphStore
 ```
 
-**S16. Create `store/selectionStore.ts`** (zustand): `selectedNodeId` only. It's UI state, kept out of graph data.
+**S9. Create `store/selectionStore.ts`** (zustand): `selectedNodeId` only. It's UI state, kept out of graph data.
 
 ```mermaid
 flowchart LR
@@ -636,18 +516,19 @@ flowchart LR
     ContextBar -.->|read| selectionStore
 ```
 
-### Phase 4: Workbench rendering
+### Phase 2: Workbench rendering
 
 **Purpose:** see the conversation tree on the canvas and type into it. There's no AI yet; this phase is purely "graph data in, pixels out".
 
 **Requirements**
-- R4.1 A three-region shell: sidebar, workbench and context bar (the side regions are empty placeholders).
-- R4.2 The graph renders left to right with dagre, with no overlapping nodes, including forks.
-- R4.3 User nodes take multi-line input, and the draft is saved to the store.
-- R4.4 AI nodes show markdown content, a status badge, and stop / retry actions based on status.
-- R4.5 Nodes are capped in size, showing the head plus a "truncated" indicator (Q5).
-- R4.6 Clicking a node selects it.
-- R4.7 LLM output can never inject HTML.
+- R2.1 A three-region shell: sidebar, workbench and context bar (the side regions are empty placeholders).
+- R2.2 The graph renders left to right with dagre, with no overlapping nodes, including forks.
+- R2.3 User nodes take multi-line input, and the draft is saved to the store.
+- R2.4 AI nodes show markdown content, a status badge, and stop / retry actions based on status.
+- R2.5 Nodes are capped in size, showing the head plus a "truncated" indicator (Q5).
+- R2.6 Clicking a node selects it.
+- R2.7 LLM output can never inject HTML.
+- R2.8 No new `shared/` types. Flow-specific types (React Flow node data) are local to `features/workbench/flow/`.
 
 **What exists after this phase**
 
@@ -667,11 +548,11 @@ flowchart LR
 - [ ] `toFlowElements` and `computeLayout` tests pass on a forked fixture: one edge per parent-child pair, x increases with depth, and no two nodes overlap.
 - [ ] Markdown containing `<script>` or `<img onerror>` renders as inert text.
 - [ ] Long content is visibly capped, with the truncated indicator.
-- [ ] Send / stop / retry are visible but are no-ops until P7.
+- [ ] Send / stop / retry are visible but are no-ops until P6.
 
 **Steps**
 
-**S17. Create `features/workbench/flow/nodeDimensions.ts`**: node width / max-height constants. Layout and `CappedContent` share them, so the two never disagree.
+**S10. Create `features/workbench/flow/nodeDimensions.ts`**: node width / max-height constants. Layout and `CappedContent` share them, so the two never disagree.
 
 ```mermaid
 flowchart LR
@@ -679,7 +560,7 @@ flowchart LR
     nodeDimensions --> CappedContent
 ```
 
-**S18. Create `features/workbench/flow/toFlowElements.ts`** (pure, plus tests): `Graph` -> React Flow `nodes[]` + `edges[]` (`parentId -> id`).
+**S11. Create `features/workbench/flow/toFlowElements.ts`** (pure, plus tests): `Graph` -> React Flow `nodes[]` + `edges[]` (`parentId -> id`).
 
 ```mermaid
 flowchart LR
@@ -688,7 +569,7 @@ flowchart LR
     toFlowElements --> computeLayout
 ```
 
-**S19. Create `features/workbench/flow/computeLayout.ts`** (pure, plus tests): dagre, left-to-right, assigns positions.
+**S12. Create `features/workbench/flow/computeLayout.ts`** (pure, plus tests): dagre, left-to-right, assigns positions.
 
 ```mermaid
 flowchart LR
@@ -697,7 +578,7 @@ flowchart LR
     computeLayout --> nodeDimensions
 ```
 
-**S20. Create `components/Markdown.tsx`**: renders markdown via react-markdown, with **no raw HTML** (closes the XSS path from LLM output).
+**S13. Create `components/Markdown.tsx`**: renders markdown via react-markdown, with **no raw HTML** (closes the XSS path from LLM output).
 
 ```mermaid
 flowchart LR
@@ -705,7 +586,7 @@ flowchart LR
     ContextBar -.-> Markdown
 ```
 
-**S21. Create `features/workbench/nodes/CappedContent.tsx`**: clamps children to max size, shows the head, fade + "truncated" indicator.
+**S14. Create `features/workbench/nodes/CappedContent.tsx`**: clamps children to max size, shows the head, fade + "truncated" indicator.
 
 ```mermaid
 flowchart LR
@@ -714,7 +595,7 @@ flowchart LR
     CappedContent --> nodeDimensions
 ```
 
-**S22. Create `features/workbench/nodes/NodeStatusBadge.tsx`**: renders a `NodeStatus` visually.
+**S15. Create `features/workbench/nodes/NodeStatusBadge.tsx`**: renders a `NodeStatus` visually.
 
 ```mermaid
 flowchart LR
@@ -722,7 +603,7 @@ flowchart LR
     NodeStatusBadge --> graphTypes["NodeStatus"]
 ```
 
-**S23. Create `features/workbench/nodes/NodeActions.tsx`**: stop / retry buttons, shown according to status. Purely presentational: it gets callbacks as props.
+**S16. Create `features/workbench/nodes/NodeActions.tsx`**: stop / retry buttons, shown according to status. Purely presentational: it gets callbacks as props.
 
 ```mermaid
 flowchart LR
@@ -730,7 +611,7 @@ flowchart LR
     NodeActions -->|onStop / onRetry| AIOutputNode
 ```
 
-**S24. Create `features/workbench/nodes/UserInputNode.tsx`**: multi-line input, submits on send. It shows the model label. Draft text goes to the store.
+**S17. Create `features/workbench/nodes/UserInputNode.tsx`**: multi-line input, submits on send. It shows the model label. Draft text goes to the store.
 
 ```mermaid
 flowchart LR
@@ -740,7 +621,7 @@ flowchart LR
     UserInputNode -.->|"send (S49)"| ChatController
 ```
 
-**S25. Create `features/workbench/nodes/AIOutputNode.tsx`**: renders content, status and actions.
+**S18. Create `features/workbench/nodes/AIOutputNode.tsx`**: renders content, status and actions.
 
 ```mermaid
 flowchart LR
@@ -752,7 +633,7 @@ flowchart LR
     AIOutputNode -.->|"stop / retry (S49)"| ChatController
 ```
 
-**S26. Create `features/workbench/Workbench.tsx`**: the React Flow canvas. It reads the active graph, derives elements and registers `nodeTypes`.
+**S19. Create `features/workbench/Workbench.tsx`**: the React Flow canvas. It reads the active graph, derives elements and registers `nodeTypes`.
 
 ```mermaid
 flowchart LR
@@ -764,7 +645,7 @@ flowchart LR
     Workbench --> selectionStore
 ```
 
-**S27. Create `layout/AppLayout.tsx`**: a three-region shell (sidebar | workbench | context bar). Layout only.
+**S20. Create `layout/AppLayout.tsx`**: a three-region shell (sidebar | workbench | context bar). Layout only.
 
 ```mermaid
 flowchart LR
@@ -774,7 +655,7 @@ flowchart LR
     AppLayout --> ContextBar
 ```
 
-**S28. Create `renderer/src/main.tsx` + `App.tsx`**: React root. `App` creates the initial graph on mount and renders `AppLayout`.
+**S21. Create `renderer/src/main.tsx` + `App.tsx`**: React root. `App` creates the initial graph on mount and renders `AppLayout`. Until P5, the root model is `null`.
 
 ```mermaid
 flowchart LR
@@ -784,22 +665,23 @@ flowchart LR
     App -->|createGraph| graphStore
 ```
 
-### Phase 5: LLM layer (main)
+### Phase 3: LLM layer (main)
 
 **Purpose:** main can talk to Anthropic and OpenAI through one interface the app owns, with the SDK confined to a single file so swapping it later touches nothing else.
 
 **Requirements**
-- R5.1 `LLMProvider` is the only LLM type the rest of main depends on.
-- R5.2 The curated static model list covers Anthropic and OpenAI (Q17).
-- R5.3 SDK stream parts are mapped to the app's own `StreamEvent`. SDK types never leave `AiSdkProvider`.
-- R5.4 An `AbortSignal` cancels the request. Provider failures become an `error` event, not a thrown crash.
-- R5.5 Keys arrive through an injected `getKey`. There's no settings dependency.
+- R3.1 The LLM-facing types are created here: `ModelInfo` (added to `model.ts`), and `Msg` + `StreamEvent` (new `chat.ts`). Renderer-facing chat types wait for P6.
+- R3.2 `LLMProvider` is the only LLM type the rest of main depends on.
+- R3.3 The curated static model list covers Anthropic and OpenAI (Q17).
+- R3.4 SDK stream parts are mapped to the app's own `StreamEvent`. SDK types never leave `AiSdkProvider`.
+- R3.5 An `AbortSignal` cancels the request. Provider failures become an `error` event, not a thrown crash.
+- R3.6 Keys arrive through an injected `getKey`. There's no settings dependency.
 
 **What exists after this phase**
 
 ```mermaid
 flowchart LR
-    futureServices["ChatService / ModelService (P6, P7)"] -.-> LLMProvider
+    futureServices["ChatService / ModelService (P5, P6)"] -.-> LLMProvider
     AiSdkProvider -->|implements| LLMProvider
     AiSdkProvider --> aiSdk["ai + @ai-sdk/*"]
     AiSdkProvider --> modelCatalog
@@ -809,18 +691,28 @@ flowchart LR
 **Done when**
 - [ ] Lint confirms `ai` / `@ai-sdk/*` are imported only in `AiSdkProvider.ts`.
 - [ ] *(Proposed addition)* A unit test feeds a stubbed SDK stream and asserts the mapped `StreamEvent` sequence (text, finish, error, abort).
-- [ ] `npm run typecheck` passes. Live calls are first exercised in P7.
+- [ ] `npm run typecheck` passes. Live calls are first exercised in P6.
+- [ ] `chat.ts` contains only `Msg` and `StreamEvent`.
 
 **Steps**
 
-**S29. Create `main/llm/modelCatalog.ts`**: the curated static model list per provider (Q17).
+**S22. Extend `shared/types/model.ts` + create `shared/types/chat.ts`**: adds `ModelInfo` to `model.ts`. Creates `chat.ts` with `Msg` (role + content) and `StreamEvent` (provider to main: `text-delta`, `finish`, `error`). These are the provider contract's types, so they're created alongside it.
+
+```mermaid
+flowchart LR
+    modelTypes["model.ts + ModelInfo"] --> LLMProvider
+    chatTypes["chat.ts: Msg, StreamEvent"] --> LLMProvider
+    chatTypes -.->|P6| StreamSession
+```
+
+**S23. Create `main/llm/modelCatalog.ts`**: the curated static model list per provider (Q17).
 
 ```mermaid
 flowchart LR
     AiSdkProvider -->|listModels| modelCatalog
 ```
 
-**S30. Create `main/llm/LLMProvider.ts`** (interface): the single swap point for the SDK (4g).
+**S24. Create `main/llm/LLMProvider.ts`** (interface): the single swap point for the SDK (4g).
 
 ```mermaid
 flowchart LR
@@ -829,7 +721,7 @@ flowchart LR
     AiSdkProvider -->|implements| LLMProvider
 ```
 
-**S31. Create class `AiSdkProvider`** (`main/llm/AiSdkProvider.ts`): implements `LLMProvider` with the AI SDK. It's the only file that imports `ai` / `@ai-sdk/*`, and it maps SDK stream parts to our `StreamEvent`. Keys come from an injected `getKey(provider)` function, so it has no dependency on `SettingsStore`.
+**S25. Create class `AiSdkProvider`** (`main/llm/AiSdkProvider.ts`): implements `LLMProvider` with the AI SDK. It's the only file that imports `ai` / `@ai-sdk/*`, and it maps SDK stream parts to our `StreamEvent`. Keys come from an injected `getKey(provider)` function, so it has no dependency on `SettingsStore`.
 
 ```mermaid
 flowchart LR
@@ -839,16 +731,88 @@ flowchart LR
     mainIndex["main/index.ts"] -->|"inject getKey"| AiSdkProvider
 ```
 
-### Phase 6: Settings and keys
+### Phase 4: IPC transport
+
+**Purpose:** a single secure, typed transport between renderer and main. After this phase, no other code ever touches raw IPC. It's built right before Settings, its first consumer, and it ships with **no channels**: each later phase adds its own entries to the map.
+
+**Requirements**
+- R4.1 `channels.ts` provides the map shape and derives the preload allowlist from it. It starts empty. P5 adds `settings:*` / `models:list`, and P6 adds `chat:*`.
+- R4.2 Preload exposes only `window.ipc = { invoke, on }`.
+- R4.3 Calls on channels outside the allowlist are rejected at runtime.
+- R4.4 `on` returns an unsubscribe function (no leaked listeners).
+- R4.5 A wrong channel name or payload is a compile error on both sides.
+- R4.6 Raw IPC APIs appear in exactly two files: `preload/index.ts` and `main/ipc/typedIpc.ts`.
+
+**What exists after this phase**
+
+```mermaid
+flowchart LR
+    futureChannels["renderer *Channel (P5, P6)"] -.-> windowIpc["window.ipc (typed)"]
+    windowIpc --> preloadIndex["preload: allowlist check"]
+    preloadIndex --> typedIpc["main typedIpc: handle / sendEvent"]
+    typedIpc -.-> futureServices["main services (P5, P6)"]
+    channelMap["channels.ts (empty map)"] -.-> windowIpc
+    channelMap -.-> preloadIndex
+    channelMap -.-> typedIpc
+```
+
+**Done when**
+- [ ] Invoking any channel from DevTools throws (the allowlist is empty).
+- [ ] Lint (`no-restricted-imports`) confirms `ipcRenderer` is only in preload and `ipcMain` / `webContents.send` only in `typedIpc.ts`.
+- [ ] `npm run typecheck` passes.
+- Note: typed round trips and the wrong-payload compile check are verified in P5 with the first real channel (`settings:get`).
+
+**Steps**
+
+**S26. Create `shared/ipc/channels.ts`**: the channel map shape (invoke channels: request + response types; event channels: payload type) and the allowlist derived from it. It contains no channels yet.
+
+```mermaid
+flowchart LR
+    channels["shared/ipc/channels.ts"] --> preload["preload/index.ts (allowlist)"]
+    channels --> typedIpc["main/ipc/typedIpc.ts"]
+    channels --> windowDts["window.d.ts"]
+    laterPhases["P5, P6"] -.->|add entries| channels
+```
+
+**S27. Create `preload/index.ts`**: exposes `window.ipc = { invoke, on }` via `contextBridge`. Rejects channels not in the allowlist. `on` returns an unsubscribe function.
+
+```mermaid
+flowchart LR
+    rendererChannels["renderer *Channel classes"] --> windowIpc["window.ipc"]
+    windowIpc --> preloadIndex["preload/index.ts"]
+    preloadIndex -->|allowlist check| channels
+    preloadIndex --> ipcRenderer
+```
+
+**S28. Create `renderer/src/types/window.d.ts`**: types `window.ipc` against the channel map, so wrong channel names or payloads fail at compile time.
+
+```mermaid
+flowchart LR
+    channels --> windowDts["window.d.ts"]
+    windowDts --> rendererChannels["renderer *Channel classes"]
+```
+
+**S29. Create `main/ipc/typedIpc.ts`** (functions `handle`, `sendEvent`): typed wrappers over `ipcMain.handle` and `webContents.send`. They're the only main-side IPC touchpoint.
+
+```mermaid
+flowchart LR
+    services["Chat / Settings / Model services"] --> typedIpc
+    typedIpc --> ipcMain
+    typedIpc --> webContents["webContents.send"]
+    channels --> typedIpc
+```
+
+### Phase 5: Settings and keys
 
 **Purpose:** the user can store provider keys securely and choose a global default model, while the renderer never sees a key.
 
 **Requirements**
-- R6.1 Keys are encrypted with `safeStorage` and stored in `userData/settings.json` (Q19).
-- R6.2 The renderer only ever receives a `SettingsSnapshot` (`hasKey` + `defaultModel`).
-- R6.3 Keys can be set and cleared per provider from a settings modal opened from the sidebar.
-- R6.4 `models:list` only returns models for providers that have a key.
-- R6.5 The chosen default model is used for the root node of new graphs (Q16).
+- R5.1 The settings types (`SettingsSnapshot`) and the `settings:*` / `models:list` channel entries are created here, with the services that use them.
+- R5.2 Keys are encrypted with `safeStorage` and stored in `userData/settings.json` (Q19).
+- R5.3 The renderer only ever receives a `SettingsSnapshot` (`hasKey` + `defaultModel`).
+- R5.4 Keys can be set and cleared per provider from a settings modal opened from the sidebar.
+- R5.5 `models:list` only returns models for providers that have a key.
+- R5.6 The chosen default model is used for the root node of new graphs (Q16).
 
 **What exists after this phase**
 
@@ -875,10 +839,22 @@ sequenceDiagram
 - [ ] Clearing a key flips it to "not set" and removes that provider's models from `models:list`.
 - [ ] A new graph's root node shows the chosen default model.
 - [ ] `SettingsStore` tests cover read, write and the cache, with `safeStorage` stubbed.
+- [ ] A `@ts-expect-error` type test proves a wrong channel name or payload fails to compile (first real channels exist now).
 
 **Steps**
 
-**S32. Create class `SettingsStore`** (`main/settings/SettingsStore.ts`): owns the encrypted settings file in `userData`. It handles reads and writes, `safeStorage` encrypt/decrypt, and an in-memory cache. Kept separate from IPC so it's testable and reusable by `AiSdkProvider` (`getKey`).
+**S30. Create `shared/types/settings.ts` + add settings and model channels to `channels.ts`**: `SettingsSnapshot` = `{ hasKey: Record<ProviderId, boolean>; defaultModel: ModelRef | null }`, which never contains keys. Channel entries: `settings:get`, `settings:setKey`, `settings:clearKey`, `settings:setDefaultModel`, `models:list`.
+
+```mermaid
+flowchart LR
+    settingsTypes["settings.ts: SettingsSnapshot"] --> channels["channels.ts + settings / models entries"]
+    channels --> SettingsService
+    channels --> ModelService
+    channels --> SettingsChannel
+    channels --> ModelChannel
+```
+
+**S31. Create class `SettingsStore`** (`main/settings/SettingsStore.ts`): owns the encrypted settings file in `userData`. It handles reads and writes, `safeStorage` encrypt/decrypt, and an in-memory cache. Kept separate from IPC so it's testable and reusable by `AiSdkProvider` (`getKey`).
 
 ```mermaid
 flowchart LR
@@ -888,7 +864,7 @@ flowchart LR
     SettingsStore --> settingsFile[("userData/settings.json")]
 ```
 
-**S33. Create class `SettingsService`** (`main/settings/SettingsService.ts`): registers the `settings:*` handlers. It returns only a `SettingsSnapshot`, never keys.
+**S32. Create class `SettingsService`** (`main/settings/SettingsService.ts`): registers the `settings:*` handlers. It returns only a `SettingsSnapshot`, never keys.
 
 ```mermaid
 flowchart LR
@@ -897,7 +873,7 @@ flowchart LR
     SettingsService --> SettingsStore
 ```
 
-**S34. Create class `ModelService`** (`main/models/ModelService.ts`): registers `models:list`. It returns `provider.listModels()` filtered to providers with keys. It's its own class because model listing is neither chat nor settings.
+**S33. Create class `ModelService`** (`main/models/ModelService.ts`): registers `models:list`. It returns `provider.listModels()` filtered to providers with keys. It's its own class because model listing is neither chat nor settings.
 
 ```mermaid
 flowchart LR
@@ -907,7 +883,7 @@ flowchart LR
     ModelService -->|hasKey| SettingsStore
 ```
 
-**S35. Create classes `SettingsChannel` + `ModelChannel`** (`renderer/src/ipc/`): static-method wrappers over `window.ipc`, one per communication (4c).
+**S34. Create classes `SettingsChannel` + `ModelChannel`** (`renderer/src/ipc/`): static-method wrappers over `window.ipc`, one per communication (4c).
 
 ```mermaid
 flowchart LR
@@ -918,7 +894,7 @@ flowchart LR
     ModelChannel --> windowIpc
 ```
 
-**S36. Create `store/settingsStore.ts`** (zustand): mirrors the `SettingsSnapshot` for the UI. Its actions call `SettingsChannel` and refresh the snapshot.
+**S35. Create `store/settingsStore.ts`** (zustand): mirrors the `SettingsSnapshot` for the UI. Its actions call `SettingsChannel` and refresh the snapshot.
 
 ```mermaid
 flowchart LR
@@ -927,7 +903,7 @@ flowchart LR
     settingsStore --> SettingsChannel
 ```
 
-**S37. Create `features/settings/ProviderKeyField.tsx`**: one provider's key input with a set / not-set indicator and clear. Write-only.
+**S36. Create `features/settings/ProviderKeyField.tsx`**: one provider's key input with a set / not-set indicator and clear. Write-only.
 
 ```mermaid
 flowchart LR
@@ -935,7 +911,7 @@ flowchart LR
     ProviderKeyField -->|"setKey / clearKey"| settingsStore
 ```
 
-**S38. Create `features/settings/DefaultModelSelect.tsx`**: picks the global default model.
+**S37. Create `features/settings/DefaultModelSelect.tsx`**: picks the global default model.
 
 ```mermaid
 flowchart LR
@@ -944,7 +920,7 @@ flowchart LR
     DefaultModelSelect -->|setDefaultModel| settingsStore
 ```
 
-**S39. Create `features/settings/SettingsModal.tsx`**: the modal shell that composes the fields above.
+**S38. Create `features/settings/SettingsModal.tsx`**: the modal shell that composes the fields above.
 
 ```mermaid
 flowchart LR
@@ -953,7 +929,7 @@ flowchart LR
     SettingsModal --> DefaultModelSelect
 ```
 
-**S40. Create `features/sidebar/Sidebar.tsx`** (minimal): settings CTA only for now. The graph list comes in S55.
+**S39. Create `features/sidebar/Sidebar.tsx`** (minimal): settings CTA only for now. The graph list comes in S55.
 
 ```mermaid
 flowchart LR
@@ -962,7 +938,7 @@ flowchart LR
     Sidebar -.->|later| GraphList
 ```
 
-**S41. Wire settings into `main/index.ts`**: instantiate `SettingsStore`, `AiSdkProvider(getKey)`, `SettingsService`, `ModelService`.
+**S40. Wire settings into `main/index.ts`**: instantiate `SettingsStore`, `AiSdkProvider(getKey)`, `SettingsService`, `ModelService`.
 
 ```mermaid
 flowchart LR
@@ -972,20 +948,21 @@ flowchart LR
     mainIndex --> ModelService
 ```
 
-### Phase 7: Chat streaming
+### Phase 6: Chat streaming
 
 **Purpose:** the v1 core loop working end to end: send a message, watch it stream, stop it, retry it, and run several forks at once.
 
 **Requirements**
-- R7.1 Sending from a user node creates an AI child and streams into it.
-- R7.2 Main holds the original copy. The renderer applies `append` deltas, batched once per frame, and `final` reconciles the full text (4f).
-- R7.3 A `seq` gap is detected, and `final` repairs it.
-- R7.4 Errors are shown on the failing node.
-- R7.5 Stop aborts the request and keeps the partial content.
-- R7.6 On `ready` or `aborted`, an empty user child is auto-spawned (Q21).
-- R7.7 Retry works in place, or creates a new AI sibling when the spawned child is no longer idle (Q22, Q23).
-- R7.8 Concurrent streams on different forks are independent (Q14).
-- R7.9 The prompt history is the root-to-node path only.
+- R6.1 The renderer-facing chat types (`ChatStartRequest`, `ChatEvent`) and the `chat:start` / `chat:abort` / `chat:event` channel entries are created here.
+- R6.2 Sending from a user node creates an AI child and streams into it.
+- R6.3 Main holds the original copy. The renderer applies `append` deltas, batched once per frame, and `final` reconciles the full text (4f).
+- R6.4 A `seq` gap is detected, and `final` repairs it.
+- R6.5 Errors are shown on the failing node.
+- R6.6 Stop aborts the request and keeps the partial content.
+- R6.7 On `ready` or `aborted`, an empty user child is auto-spawned (Q21).
+- R6.8 Retry works in place, or creates a new AI sibling when the spawned child is no longer idle (Q22, Q23).
+- R6.9 Concurrent streams on different forks are independent (Q14).
+- R6.10 The prompt history is the root-to-node path only. `ChatController` maps the `MessageNode` path from `buildHistory` to `Msg[]`.
 
 **What exists after this phase**
 
@@ -1021,6 +998,17 @@ sequenceDiagram
 - [ ] Manual check: a branch's request contains only its own path (verified in a main-side debug log or test).
 
 **Steps**
+
+**S41. Extend `shared/types/chat.ts` + add chat channels to `channels.ts`**: adds `ChatStartRequest` and `ChatEvent` (main to renderer: `append`, `final`, `error`, `aborted`, each with `nodeId` + `seq`). Channel entries: invoke `chat:start`, `chat:abort`; event `chat:event`.
+
+```mermaid
+flowchart LR
+    chatTypes["chat.ts + ChatStartRequest, ChatEvent"] --> channels["channels.ts + chat entries"]
+    channels --> ChatService
+    channels --> ChatChannel
+    chatTypes --> StreamSession
+    chatTypes --> applyChatEvent
+```
 
 **S42. Create class `StreamSession`** (`main/chat/StreamSession.ts`, plus tests): one per in-flight AI node. It owns the `AbortController`, the original-copy buffer and the `seq` counter. It consumes the provider stream and emits `ChatEvent`s through a callback. Isolating per-request state is what makes concurrent streams (Q14) trivial.
 
@@ -1087,17 +1075,18 @@ flowchart LR
     ChatController --> applyChatEvent
 ```
 
-**S49. Wire `UserInputNode` send and `AIOutputNode` stop / retry to `ChatController`**: replaces the dashed links from S24 / S25.
+**S49. Wire `UserInputNode` send and `AIOutputNode` stop / retry to `ChatController`**: replaces the dashed links from S17 / S18.
 
-### Phase 8: Model selection
+### Phase 7: Model selection
 
 **Purpose:** each branch can run its own model, chosen with `/model` from the user node.
 
 **Requirements**
-- R8.1 Typing `/model` in a user node opens a dropdown of the models available with the user's keys.
-- R8.2 On a leaf user node, selecting a model only sets the model for the next send.
-- R8.3 On a non-leaf user node, selecting a model sets it and forks: a new AI sibling is created with that model (4g).
-- R8.4 The node shows its model label. New user nodes inherit their model (Q18).
+- R7.1 Typing `/model` in a user node opens a dropdown of the models available with the user's keys.
+- R7.2 On a leaf user node, selecting a model only sets the model for the next send.
+- R7.3 On a non-leaf user node, selecting a model sets it and forks: a new AI sibling is created with that model (4g).
+- R7.4 The node shows its model label. New user nodes inherit their model (Q18).
+- R7.5 No new `shared/` types or channels: it reuses `ModelInfo` and `models:list` from P3 / P5.
 
 **What exists after this phase**
 
@@ -1137,16 +1126,17 @@ flowchart LR
     ModelPicker -->|"non-leaf: send"| ChatController
 ```
 
-### Phase 9: Keyboard navigation
+### Phase 8: Keyboard navigation
 
 **Purpose:** move around the tree without the mouse, following section 5.
 
 **Requirements**
-- R9.1 Left goes to the parent. Right goes to the active child, or the first child if none is active.
-- R9.2 Up / Down move between siblings and stop at the edges, without wrapping (Q8).
-- R9.3 Navigating to a sibling records it as the parent's active child.
-- R9.4 Keys are ignored while a text input is focused.
-- R9.5 The view centres on the newly selected node.
+- R8.1 Left goes to the parent. Right goes to the active child, or the first child if none is active.
+- R8.2 Up / Down move between siblings and stop at the edges, without wrapping (Q8).
+- R8.3 Navigating to a sibling records it as the parent's active child.
+- R8.4 Keys are ignored while a text input is focused.
+- R8.5 The view centres on the newly selected node.
+- R8.6 `Direction` is a local type in `navigation/`, not `shared/`, because only the renderer uses it.
 
 **What exists after this phase**
 
@@ -1185,14 +1175,14 @@ flowchart LR
     useKeyboardNavigation -->|setCenter| reactFlow[React Flow instance]
 ```
 
-### Phase 10: Secondary
+### Phase 9: Secondary
 
 **Purpose:** see a selected node in full, and switch between conversations.
 
 **Requirements**
-- R10.1 The context bar shows the selected node uncapped, as markdown, and updates live while that node streams.
-- R10.2 The sidebar lists graphs with the most recently updated first, has a new-graph button, and clicking a graph switches the workbench to it.
-- R10.3 Switching graphs doesn't interrupt streams running in other graphs. Their results land in the right graph.
+- R9.1 The context bar shows the selected node uncapped, as markdown, and updates live while that node streams.
+- R9.2 The sidebar lists graphs with the most recently updated first, has a new-graph button, and clicking a graph switches the workbench to it.
+- R9.3 Switching graphs doesn't interrupt streams running in other graphs. Their results land in the right graph.
 
 **What exists after this phase**
 
@@ -1209,7 +1199,7 @@ flowchart LR
 - [ ] Selecting a truncated node shows its full text in the context bar, and that text grows live during streaming.
 - [ ] Creating a second graph lists it at the top, and switching back restores the first graph intact.
 - [ ] Starting a stream, switching graphs, and returning shows the completed response in the original graph.
-- [ ] Every checklist from P0 to P9 still passes (regression).
+- [ ] Every checklist from P0 to P8 still passes (regression).
 
 **Steps**
 
@@ -1256,10 +1246,10 @@ flowchart LR
 - ~~Q20: Tools representation~~ RESOLVED: one AI node per agent turn, `parts[]`, post-v1 (4i).
 - ~~Q21: Auto-spawn~~ RESOLVED: on `ready` and `aborted`.
 - ~~Q22: Retry aborted~~ RESOLVED: same as error, reuse the node.
-- ~~Q23: Retry aborted node with a non-empty child~~ RESOLVED: create a new AI sibling, in this case only (S14, S48).
+- ~~Q23: Retry aborted node with a non-empty child~~ RESOLVED: create a new AI sibling, in this case only (S7, S48).
 - ~~Q24: Build tooling~~ RESOLVED: electron-vite.
 - ~~Q25: State library~~ RESOLVED: zustand.
 - ~~Q26: Package manager~~ RESOLVED: npm.
 - ~~Q27: Tests~~ RESOLVED: vitest, pure modules only.
-- Q28: Some Done-when checks propose tests outside "pure modules only" (Q27): the `AiSdkProvider` stream mapping (P5), `SettingsStore` with `safeStorage` stubbed (P6), and the no-key-leak check on `SettingsService` (P6). Keep them, or switch those checks to manual?
+- Q28: Some Done-when checks propose tests outside "pure modules only" (Q27): the `AiSdkProvider` stream mapping (P3), `SettingsStore` with `safeStorage` stubbed (P5), and the no-key-leak check on `SettingsService` (P5). Keep them, or switch those checks to manual?
 - Q29: Done-when checks also add two lint rules not in S2: `ai` / `@ai-sdk/*` only in `AiSdkProvider.ts`, and `ipcRenderer` / `ipcMain` only in their single files. Fold them into S2?
