@@ -1,3 +1,5 @@
+import { Workbench } from './components/Workbench'
+
 export function App() {
-  return <h1>custom-harness</h1>
+  return <Workbench />
 }
