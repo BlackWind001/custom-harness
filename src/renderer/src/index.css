@@ -7,3 +7,27 @@ body,
   height: 100%;
   overflow: hidden;
 }
+
+.text-input-node {
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #1a192b;
+}
+
+.react-flow__node-textInput.selected .text-input-node {
+  box-shadow: 0 0 0 0.5px #1a192b;
+}
+
+.text-input-node__input {
+  box-sizing: border-box;
+  width: 160px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  outline: none;
+}
+
+.text-input-node__input:focus {
+  border-color: #1a192b;
+}

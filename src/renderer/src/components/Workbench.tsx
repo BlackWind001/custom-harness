@@ -7,14 +7,21 @@ import {
   useEdgesState,
   useNodesState,
 } from '@xyflow/react'
-import type { Connection, Edge, Node } from '@xyflow/react'
+import type { Connection, Edge } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { TextInputNode } from './TextInputNode'
+import type { TextInputNodeType } from './TextInputNode'
 
-const initialNodes: Node[] = [
+const nodeTypes = {
+  textInput: TextInputNode,
+}
+
+const initialNodes: TextInputNodeType[] = [
   {
     id: '1',
+    type: 'textInput',
     position: { x: 0, y: 0 },
-    data: { label: 'Node 1' },
+    data: { value: '' },
   },
 ]
 const initialEdges: Edge[] = []
@@ -35,6 +42,7 @@ export function Workbench() {
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
