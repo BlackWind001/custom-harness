@@ -1,44 +1,51 @@
 import { useCallback } from 'react'
-import {
-  addEdge,
-  Background,
-  Controls,
-  ReactFlow,
-  useEdgesState,
-  useNodesState,
-} from '@xyflow/react'
-import type { Connection, Edge } from '@xyflow/react'
+import type { FocusEvent } from 'react'
+import { Background, Controls, ReactFlow } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { useShallow } from 'zustand/react/shallow'
 import { TextInputNode } from './TextInputNode'
-import type { TextInputNodeType } from './TextInputNode'
+import { useGraphStore } from '../store/graphStore'
 
 const nodeTypes = {
   textInput: TextInputNode,
 }
 
-const initialNodes: TextInputNodeType[] = [
-  {
-    id: '1',
-    type: 'textInput',
-    position: { x: 0, y: 0 },
-    data: { value: '' },
-  },
-]
-const initialEdges: Edge[] = []
+/** Returns the React Flow node id that contains `el`, or null. */
+function nodeIdOf(el: EventTarget | null): string | null {
+  if (!(el instanceof Element)) return null
+  const nodeEl = el.closest<HTMLElement>('.react-flow__node')
+  return nodeEl?.dataset.id ?? null
+}
 
 export function Workbench() {
-  const [nodes, , onNodesChange] = useNodesState(initialNodes)
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges)
+  const { nodes, edges, onNodesChange, onEdgesChange, onConnect } = useGraphStore(
+    useShallow((s) => ({
+      nodes: s.nodes,
+      edges: s.edges,
+      onNodesChange: s.onNodesChange,
+      onEdgesChange: s.onEdgesChange,
+      onConnect: s.onConnect,
+    })),
+  )
+  const setFocusedNodeId = useGraphStore((s) => s.setFocusedNodeId)
 
-  const onConnect = useCallback(
-    (connection: Connection) => {
-      setEdges((eds) => addEdge(connection, eds))
-    },
-    [setEdges],
+  // React's onFocus/onBlur bubble (focusin/focusout), so a single listener on
+  // the container tracks focus moving into, between, and out of nodes.
+  const handleFocus = useCallback(
+    (e: FocusEvent) => setFocusedNodeId(nodeIdOf(e.target)),
+    [setFocusedNodeId],
+  )
+  const handleBlur = useCallback(
+    (e: FocusEvent) => setFocusedNodeId(nodeIdOf(e.relatedTarget)),
+    [setFocusedNodeId],
   )
 
   return (
-    <div style={{ width: '100%', height: '100%' }}>
+    <div
+      style={{ width: '100%', height: '100%' }}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}

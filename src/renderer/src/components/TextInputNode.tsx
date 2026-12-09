@@ -1,5 +1,6 @@
-import { Handle, Position, useReactFlow } from '@xyflow/react'
+import { Handle, Position } from '@xyflow/react'
 import type { Node, NodeProps } from '@xyflow/react'
+import { useGraphStore } from '../store/graphStore'
 
 export type TextInputNodeData = {
   value: string
@@ -8,7 +9,7 @@ export type TextInputNodeData = {
 export type TextInputNodeType = Node<TextInputNodeData, 'textInput'>
 
 export function TextInputNode({ id, data }: NodeProps<TextInputNodeType>) {
-  const { updateNodeData } = useReactFlow()
+  const updateNodeData = useGraphStore((s) => s.updateNodeData)
 
   return (
     <div className="text-input-node">
