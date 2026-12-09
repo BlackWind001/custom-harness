@@ -1,3 +1,8 @@
+:root {
+  --node-width: 250px;
+  --node-max-height: 100px;
+}
+
 html,
 body,
 #root {
@@ -9,6 +14,9 @@ body,
 }
 
 .text-input-node {
+  box-sizing: border-box;
+  width: var(--node-width);
+  max-height: var(--node-max-height);
   border-radius: 6px;
   background: #ffffff;
   border: 1px solid #1a192b;
@@ -20,12 +28,22 @@ body,
 
 .text-input-node__input {
   box-sizing: border-box;
-  width: 160px;
+  display: block;
+  width: 100%;
+  max-height: calc(var(--node-max-height) - 2px);
+  field-sizing: content;
   padding: 4px 8px;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 12px;
+  line-height: 1.4;
   border: 1px solid #ccc;
   border-radius: 4px;
   outline: none;
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .text-input-node__input:focus {

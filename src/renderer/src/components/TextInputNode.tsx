@@ -13,9 +13,8 @@ export function TextInputNode({ id, data }: NodeProps<TextInputNodeType>) {
   return (
     <div className="text-input-node">
       <Handle type="target" position={Position.Left} />
-      <input
-        type="text"
-        className="nodrag text-input-node__input"
+      <textarea
+        className="nodrag nowheel text-input-node__input"
         value={data.value}
         onChange={(e) => updateNodeData(id, { value: e.target.value })}
         placeholder="Enter text..."
