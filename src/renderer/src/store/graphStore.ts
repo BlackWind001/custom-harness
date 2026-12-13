@@ -2,9 +2,15 @@ import { create } from 'zustand'
 import { addEdge } from '@xyflow/react'
 import type { Connection, Edge, OnEdgesChange, OnNodesChange } from '@xyflow/react'
 import type { TextInputNodeType } from '../components/TextInputNode'
+import { computeNewNodePosition } from '../layout/autoPosition'
 
 // Union of all node types in the app. Extend as new node types are added.
 export type AppNode = TextInputNodeType
+
+/** A node as passed to `addNode`; its position is assigned automatically. */
+// Distributes over the AppNode union so each member keeps its own type/data pairing.
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+export type NewAppNode = DistributiveOmit<AppNode, 'position'>
 
 export type GraphState = {
   nodes: AppNode[]
@@ -23,10 +29,13 @@ export type GraphState = {
   updateNodeData: (id: string, data: Partial<AppNode['data']>) => void
   setFocusedNodeId: (id: string | null) => void
   /**
-   * Adds a node. With `focus: true`, the node is focused once it renders.
-   * With `connectFrom`, an edge from that node to the new node is added in the same update.
+   * Adds a node at an automatically computed position (see layout/autoPosition).
+   * The position is assigned once and never changes afterwards.
+   * With `focus: true`, the node is focused once it renders.
+   * With `connectFrom`, the node is placed as a child of that node and an edge
+   * from it to the new node is added in the same update.
    */
-  addNode: (node: AppNode, options?: { focus?: boolean; connectFrom?: string }) => void
+  addNode: (node: NewAppNode, options?: { focus?: boolean; connectFrom?: string }) => void
   /** Requests that the given node be focused once it is mounted and visible. */
   requestFocus: (id: string) => void
   /** Clears the pending focus request if it targets `id`. */
@@ -37,7 +46,7 @@ const initialNodes: AppNode[] = [
   {
     id: '1',
     type: 'textInput',
-    position: { x: 0, y: 0 },
+    position: computeNewNodePosition([]),
     data: { value: '' },
   },
 ]
@@ -86,25 +95,29 @@ export const useGraphStore = create<GraphState>()((set, get) => ({
     if (get().focusedNodeId !== id) set({ focusedNodeId: id })
   },
 
-  addNode: (node, options) => {
-    const { connectFrom, focus } = options ?? {}
-    set({
-      nodes: [...get().nodes, node],
-      ...(connectFrom
-        ? { edges: addEdge(
-            { source: connectFrom, target: node.id, sourceHandle: null, targetHandle: null },
-            get().edges,
-          ) }
-        : {}),
-      ...(focus ? { pendingFocusNodeId: node.id } : {}),
-    })
-  },
+    addNode: (newNode, options) => {
+      const { connectFrom, focus } = options ?? {}
+      const { nodes } = get()
+      const node = { ...newNode, position: computeNewNodePosition(nodes, connectFrom) } as AppNode
+      set({
+        nodes: [...nodes, node],
+        ...(connectFrom
+          ? {
+            edges: addEdge(
+              { source: connectFrom, target: node.id, sourceHandle: null, targetHandle: null },
+              get().edges,
+            )
+          }
+          : {}),
+        ...(focus ? { pendingFocusNodeId: node.id } : {}),
+      })
+    },
 
-  requestFocus: (id) => {
-    set({ pendingFocusNodeId: id })
-  },
+      requestFocus: (id) => {
+        set({ pendingFocusNodeId: id })
+      },
 
-  consumePendingFocus: (id) => {
-    if (get().pendingFocusNodeId === id) set({ pendingFocusNodeId: null })
-  },
+        consumePendingFocus: (id) => {
+          if (get().pendingFocusNodeId === id) set({ pendingFocusNodeId: null })
+        },
 }))

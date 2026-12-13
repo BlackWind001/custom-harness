@@ -53,6 +53,8 @@ export function Workbench() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        // Positions are assigned automatically and must not change.
+        nodesDraggable={false}
         fitView
         fitViewOptions={{ maxZoom: 1 }}
       >
