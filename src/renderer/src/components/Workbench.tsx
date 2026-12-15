@@ -53,7 +53,7 @@ export function Workbench() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
-        // Positions are assigned automatically and must not change.
+        // Positions are owned by the layout engine (see layout/index.ts).
         nodesDraggable={false}
         fitView
         fitViewOptions={{ maxZoom: 1 }}
