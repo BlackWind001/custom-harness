@@ -1,3 +1,4 @@
+import { navigateNode } from '../actions/navigateNode'
 import { submitNode } from '../actions/submitNode'
 import { useGraphStore } from '../store/graphStore'
 import type { Shortcut } from './types'
@@ -37,6 +38,46 @@ export const nodeShortcuts: Shortcut[] = [
     allowInEditable: true,
     run: ({ activeNodeId }) => {
       if (activeNodeId) useGraphStore.getState().requestFocus(activeNodeId, { pan: false })
+    },
+  },
+  {
+    id: 'node.navigateParent',
+    keys: 'ArrowLeft',
+    scope: 'node',
+    description: 'Focus parent node',
+    nodeModes: ['focus'],
+    run: ({ activeNodeId }) => {
+      if (activeNodeId) navigateNode(activeNodeId, 'left')
+    },
+  },
+  {
+    id: 'node.navigateFirstChild',
+    keys: 'ArrowRight',
+    scope: 'node',
+    description: 'Focus first child node',
+    nodeModes: ['focus'],
+    run: ({ activeNodeId }) => {
+      if (activeNodeId) navigateNode(activeNodeId, 'right')
+    },
+  },
+  {
+    id: 'node.navigateSiblingAbove',
+    keys: 'ArrowUp',
+    scope: 'node',
+    description: 'Focus sibling node above',
+    nodeModes: ['focus'],
+    run: ({ activeNodeId }) => {
+      if (activeNodeId) navigateNode(activeNodeId, 'up')
+    },
+  },
+  {
+    id: 'node.navigateSiblingBelow',
+    keys: 'ArrowDown',
+    scope: 'node',
+    description: 'Focus sibling node below',
+    nodeModes: ['focus'],
+    run: ({ activeNodeId }) => {
+      if (activeNodeId) navigateNode(activeNodeId, 'down')
     },
   },
   {
