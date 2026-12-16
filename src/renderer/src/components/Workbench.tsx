@@ -75,6 +75,7 @@ export function Workbench() {
         nodesFocusable={false}
         fitView
         fitViewOptions={{ maxZoom: 1 }}
+        panOnScroll
       >
         <Background />
         <Controls />
