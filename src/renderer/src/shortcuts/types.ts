@@ -1,4 +1,4 @@
-import type { AppNode } from '../store/graphStore'
+import type { AppNode, NodeMode } from '../store/graphStore'
 
 export type ShortcutScope = 'global' | 'node'
 
@@ -6,6 +6,7 @@ export type ShortcutContext = {
   event: KeyboardEvent
   activeNodeId: string | null
   activeNode: AppNode | null
+  nodeMode: NodeMode | null
 }
 
 export type Shortcut = {
@@ -17,6 +18,8 @@ export type Shortcut = {
   description: string
   /** Node scope only: restrict to these node types. Omit for all types. */
   nodeTypes?: AppNode['type'][]
+  /** Node scope only: restrict to these interaction modes ('focus' | 'activate'). Omit for both. */
+  nodeModes?: NodeMode[]
   /** Fire even when the event target is an input/textarea/contenteditable. Default false. */
   allowInEditable?: boolean
   /** Call event.preventDefault() when the shortcut runs. Default true. */

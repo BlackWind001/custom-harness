@@ -1,4 +1,5 @@
 import { submitNode } from '../actions/submitNode'
+import { useGraphStore } from '../store/graphStore'
 import type { Shortcut } from './types'
 
 /** Shortcuts available when no node shortcut claims the key. */
@@ -15,8 +16,29 @@ export const globalShortcuts: Shortcut[] = [
   },
 ]
 
-/** Shortcuts available while a node is active. */
+/** Shortcuts available while a node is focused or activated. */
 export const nodeShortcuts: Shortcut[] = [
+  {
+    id: 'node.activate',
+    keys: 'Enter',
+    scope: 'node',
+    description: 'Activate the focused node',
+    nodeModes: ['focus'],
+    run: ({ activeNodeId }) => {
+      if (activeNodeId) useGraphStore.getState().requestActivate(activeNodeId, { pan: false })
+    },
+  },
+  {
+    id: 'node.focus',
+    keys: 'Escape',
+    scope: 'node',
+    description: 'Return node to focus mode',
+    nodeModes: ['activate'],
+    allowInEditable: true,
+    run: ({ activeNodeId }) => {
+      if (activeNodeId) useGraphStore.getState().requestFocus(activeNodeId, { pan: false })
+    },
+  },
   {
     id: 'node.submit',
     keys: 'Shift+Enter',

@@ -17,6 +17,11 @@ function nodeIdOf(el: EventTarget | null): string | null {
   return nodeEl?.dataset.id ?? null
 }
 
+/** True when `el` is the outer `BaseNode` shell (focus mode) rather than an inner control. */
+function isNodeShell(el: EventTarget | null): boolean {
+  return el instanceof HTMLElement && el.hasAttribute('data-node-shell')
+}
+
 export function Workbench() {
   const { nodes, edges, onNodesChange, onEdgesChange, onConnect } = useGraphStore(
     useShallow((s) => ({
@@ -27,17 +32,28 @@ export function Workbench() {
       onConnect: s.onConnect,
     })),
   )
-  const setFocusedNodeId = useGraphStore((s) => s.setFocusedNodeId)
+  const setFocusedNode = useGraphStore((s) => s.setFocusedNode)
 
   // React's onFocus/onBlur bubble (focusin/focusout), so a single listener on
   // the container tracks focus moving into, between, and out of nodes.
   const handleFocus = useCallback(
-    (e: FocusEvent) => setFocusedNodeId(nodeIdOf(e.target)),
-    [setFocusedNodeId],
+    (e: FocusEvent) => {
+      const id = nodeIdOf(e.target)
+      if (id === null) {
+        setFocusedNode(null)
+      } else {
+        setFocusedNode(id, isNodeShell(e.target) ? 'focus' : 'activate')
+      }
+    },
+    [setFocusedNode],
   )
   const handleBlur = useCallback(
-    (e: FocusEvent) => setFocusedNodeId(nodeIdOf(e.relatedTarget)),
-    [setFocusedNodeId],
+    (e: FocusEvent) => {
+      if (nodeIdOf(e.relatedTarget) === null) {
+        setFocusedNode(null)
+      }
+    },
+    [setFocusedNode],
   )
 
   return (
@@ -55,6 +71,8 @@ export function Workbench() {
         onConnect={onConnect}
         // Positions are owned by the layout engine (see layout/index.ts).
         nodesDraggable={false}
+        // Focus is owned by BaseNode so React Flow's wrapper doesn't intercept Enter/Escape.
+        nodesFocusable={false}
         fitView
         fitViewOptions={{ maxZoom: 1 }}
       >

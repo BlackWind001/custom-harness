@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useGraphStore } from '../store/graphStore'
-import { selectActiveNode } from '../store/selectors'
+import { selectActiveNode, selectNodeMode } from '../store/selectors'
 import { matchesEvent } from './keys'
 import { getApplicableShortcuts } from './registry'
 import type { ShortcutContext } from './types'
@@ -18,11 +18,18 @@ function isEditable(target: EventTarget | null): boolean {
 function handleKeyDown(event: KeyboardEvent): void {
   if (event.isComposing || event.defaultPrevented) return
 
-  const activeNode = selectActiveNode(useGraphStore.getState())
-  const ctx: ShortcutContext = { event, activeNodeId: activeNode?.id ?? null, activeNode }
+  const state = useGraphStore.getState()
+  const activeNode = selectActiveNode(state)
+  const nodeMode = selectNodeMode(state)
+  const ctx: ShortcutContext = {
+    event,
+    activeNodeId: activeNode?.id ?? null,
+    activeNode,
+    nodeMode,
+  }
   const editable = isEditable(event.target)
 
-  const match = getApplicableShortcuts(activeNode).find(
+  const match = getApplicableShortcuts(activeNode, nodeMode).find(
     (s) =>
       matchesEvent(s.combo, event) &&
       (!editable || s.allowInEditable) &&

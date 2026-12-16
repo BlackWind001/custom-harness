@@ -1,4 +1,4 @@
-import type { AppNode } from '../store/graphStore'
+import type { AppNode, NodeMode } from '../store/graphStore'
 import { parseKeys } from './keys'
 import type { KeyCombo } from './keys'
 import type { Shortcut } from './types'
@@ -16,8 +16,13 @@ function comboId(c: KeyCombo): string {
 function overlaps(a: Shortcut, b: Shortcut): boolean {
   if (a.scope !== b.scope) return false
   if (a.scope === 'global') return true
-  if (!a.nodeTypes || !b.nodeTypes) return true
-  return a.nodeTypes.some((t) => b.nodeTypes!.includes(t))
+  if (a.nodeTypes && b.nodeTypes && !a.nodeTypes.some((t) => b.nodeTypes!.includes(t))) {
+    return false
+  }
+  if (a.nodeModes && b.nodeModes && !a.nodeModes.some((m) => b.nodeModes!.includes(m))) {
+    return false
+  }
+  return true
 }
 
 /** Registers shortcuts. Returns a function that unregisters them. */
@@ -49,12 +54,18 @@ export function getShortcuts(): readonly RegisteredShortcut[] {
   return registry
 }
 
-/** Shortcuts applicable for the given active node, in priority order (node first, then global). */
-export function getApplicableShortcuts(activeNode: AppNode | null): RegisteredShortcut[] {
+/** Shortcuts applicable for the given focused node & mode, in priority order (node first, then global). */
+export function getApplicableShortcuts(
+  activeNode: AppNode | null,
+  nodeMode: NodeMode | null,
+): RegisteredShortcut[] {
   const global = registry.filter((s) => s.scope === 'global')
   if (!activeNode) return global
   const node = registry.filter(
-    (s) => s.scope === 'node' && (!s.nodeTypes || s.nodeTypes.includes(activeNode.type)),
+    (s) =>
+      s.scope === 'node' &&
+      (!s.nodeTypes || s.nodeTypes.includes(activeNode.type)) &&
+      (!s.nodeModes || (nodeMode !== null && s.nodeModes.includes(nodeMode))),
   )
   return [...node, ...global]
 }

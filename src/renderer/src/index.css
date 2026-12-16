@@ -13,17 +13,24 @@ body,
   overflow: hidden;
 }
 
-.text-input-node {
+.base-node {
   box-sizing: border-box;
   width: var(--node-width);
   max-height: var(--node-max-height);
   border-radius: 6px;
   background: #ffffff;
   border: 1px solid #1a192b;
+  outline: none;
 }
 
-.react-flow__node-textInput.selected .text-input-node {
-  box-shadow: 0 0 0 0.5px #1a192b;
+.base-node--focused {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.28);
+}
+
+.base-node--activated {
+  border-color: #1a192b;
+  box-shadow: 0 0 0 1.5px #1a192b;
 }
 
 .text-input-node__input {
