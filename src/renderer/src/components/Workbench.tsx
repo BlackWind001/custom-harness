@@ -23,15 +23,17 @@ function isNodeShell(el: EventTarget | null): boolean {
 }
 
 export function Workbench() {
-  const { nodes, edges, onNodesChange, onEdgesChange, onConnect } = useGraphStore(
-    useShallow((s) => ({
-      nodes: s.nodes,
-      edges: s.edges,
-      onNodesChange: s.onNodesChange,
-      onEdgesChange: s.onEdgesChange,
-      onConnect: s.onConnect,
-    })),
-  )
+  const { isHydrated, nodes, edges, onNodesChange, onEdgesChange, onConnect } =
+    useGraphStore(
+      useShallow((s) => ({
+        isHydrated: s.isHydrated,
+        nodes: s.nodes,
+        edges: s.edges,
+        onNodesChange: s.onNodesChange,
+        onEdgesChange: s.onEdgesChange,
+        onConnect: s.onConnect,
+      })),
+    )
   const setFocusedNode = useGraphStore((s) => s.setFocusedNode)
 
   // React's onFocus/onBlur bubble (focusin/focusout), so a single listener on
@@ -55,6 +57,10 @@ export function Workbench() {
     },
     [setFocusedNode],
   )
+
+  if (!isHydrated) {
+    return <div style={{ width: '100%', height: '100%' }} />
+  }
 
   return (
     <div

@@ -1,11 +1,8 @@
 import { useCallback, useRef } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
+import type { TextInputNodeData } from '../../../shared/graph'
 import { useGraphStore } from '../store/graphStore'
 import { BaseNode } from './BaseNode'
-
-export type TextInputNodeData = {
-  value: string
-}
 
 export type TextInputNodeType = Node<TextInputNodeData, 'textInput'>
 

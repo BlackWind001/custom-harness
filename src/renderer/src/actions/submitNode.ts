@@ -9,7 +9,7 @@ export function submitNode(nodeId: string): void {
   const { nodes, addNode } = useGraphStore.getState()
   if (!nodes.some((n) => n.id === nodeId)) return
 
-  void addNode(
+  addNode(
     { id: crypto.randomUUID(), type: 'textInput', data: { value: '' } },
     { mode: 'activate', connectFrom: nodeId },
   )
