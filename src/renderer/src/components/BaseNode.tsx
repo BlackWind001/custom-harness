@@ -12,24 +12,21 @@ export type BaseNodeRenderContext = {
   mode: NodeMode | null
   /** True when this node is in focus mode (the node shell holds focus). */
   isFocused: boolean
-  /** True when this node is in activate mode (the node has been Entered upon). */
+  /** True when this node is in activate mode (its panel is open). */
   isActivated: boolean
 }
 
 /**
- * Contract that every node variant builds upon.
+ * Contract that every node variant's in-graph preview builds upon.
  *
  * `BaseNode` owns the outer node shell, connection handles, viewport panning,
  * and focus/activate state transitions, while each node variant provides its
- * concrete `render`, `focus`, and `activate` implementations.
+ * concrete `render`. The activated view lives in the variant's panel (see
+ * `nodes/registry.ts`), not in the graph.
  */
 export type BaseNodeProps<TNode extends Node = Node> = NodeProps<TNode> & {
   /** Optional variant class name appended to the common `.base-node` shell. */
   className?: string
-  /** Invoked when the node enters focus mode (exiting any active/editing state). */
-  focus: () => void
-  /** Invoked when the node enters activate mode (e.g. when Entered upon). */
-  activate: () => void
   /** Renders the variant's inner UI inside the node shell. */
   render: (ctx: BaseNodeRenderContext) => ReactNode
 }
@@ -41,8 +38,6 @@ export function BaseNode<TNode extends Node = Node>({
   positionAbsoluteX,
   positionAbsoluteY,
   className,
-  focus,
-  activate,
   render,
 }: BaseNodeProps<TNode>) {
   const shellRef = useRef<HTMLDivElement>(null)
@@ -53,34 +48,17 @@ export function BaseNode<TNode extends Node = Node>({
     s.pendingNodeRequest?.id === id ? s.pendingNodeRequest : null,
   )
   const setFocusedNode = useGraphStore((s) => s.setFocusedNode)
+  const requestActivate = useGraphStore((s) => s.requestActivate)
   const consumePendingNodeRequest = useGraphStore((s) => s.consumePendingNodeRequest)
 
   // React Flow renders nodes with `visibility: hidden` until they are measured,
   // and hidden elements can't receive focus, so wait for dimensions.
   const isMeasured = (width ?? 0) > 0 && (height ?? 0) > 0
 
-  const latestRef = useRef({
-    width,
-    height,
-    positionAbsoluteX,
-    positionAbsoluteY,
-    focus,
-    activate,
-    setCenter,
-    getZoom,
-  })
+  const latestRef = useRef({ width, height, positionAbsoluteX, positionAbsoluteY, setCenter, getZoom })
 
   useLayoutEffect(() => {
-    latestRef.current = {
-      width,
-      height,
-      positionAbsoluteX,
-      positionAbsoluteY,
-      focus,
-      activate,
-      setCenter,
-      getZoom,
-    }
+    latestRef.current = { width, height, positionAbsoluteX, positionAbsoluteY, setCenter, getZoom }
   })
 
   useEffect(() => {
@@ -91,8 +69,6 @@ export function BaseNode<TNode extends Node = Node>({
       height: h,
       positionAbsoluteX: x,
       positionAbsoluteY: y,
-      focus: onFocusMode,
-      activate: onActivateMode,
       setCenter: centerViewport,
       getZoom: currentZoom,
     } = latestRef.current
@@ -101,17 +77,9 @@ export function BaseNode<TNode extends Node = Node>({
       // preventScroll stops the browser from scrolling React Flow's
       // overflow-hidden container, which would desync it from the viewport.
       shellRef.current?.focus({ preventScroll: true })
-      onFocusMode()
-      setFocusedNode(id, 'focus')
-    } else {
-      // Ensure DOM focus is at least inside the node shell in case the
-      // variant's `activate()` doesn't move focus to an inner element.
-      if (!shellRef.current?.contains(document.activeElement)) {
-        shellRef.current?.focus({ preventScroll: true })
-      }
-      onActivateMode()
-      setFocusedNode(id, 'activate')
     }
+    // In activate mode `NodePanel` opens and moves DOM focus into itself.
+    setFocusedNode(id, pendingRequest.mode)
 
     if (pendingRequest.pan && w !== undefined && h !== undefined) {
       void centerViewport(x + w / 2, y + h / 2, {
@@ -141,6 +109,7 @@ export function BaseNode<TNode extends Node = Node>({
       tabIndex={0}
       data-node-shell=""
       data-node-mode={mode ?? undefined}
+      onDoubleClick={() => requestActivate(id, { pan: false })}
     >
       <Handle type="target" position={Position.Left} />
       {render({ mode, isFocused, isActivated })}

@@ -48,7 +48,8 @@ export type GraphState = {
   /**
    * Interaction mode of `focusedNodeId`:
    * - `'focus'`: the node shell itself holds focus (for navigation / node actions).
-   * - `'activate'`: the node has been Entered upon (e.g. input mode for TextInputNode).
+   * - `'activate'`: the node has been Entered upon; its panel view is open in the
+   *   side panel (`NodePanel`), which holds DOM focus.
    * - `null`: no node currently has focus.
    */
   nodeMode: NodeMode | null

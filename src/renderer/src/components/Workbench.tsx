@@ -3,25 +3,31 @@ import type { FocusEvent } from 'react'
 import { Background, Controls, ReactFlow } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useShallow } from 'zustand/react/shallow'
-import { AiResponseNode } from './AiResponseNode'
-import { TextInputNode } from './TextInputNode'
+import { NodePanel } from './NodePanel'
+import { nodeTypes } from '../nodes/registry'
 import { useGraphStore } from '../store/graphStore'
 
-const nodeTypes = {
-  textInput: TextInputNode,
-  aiResponse: AiResponseNode,
-}
-
-/** Returns the React Flow node id that contains `el`, or null. */
+/** Returns the id of the graph node or node panel that contains `el`, or null. */
 function nodeIdOf(el: EventTarget | null): string | null {
   if (!(el instanceof Element)) return null
+  const panelEl = el.closest<HTMLElement>('[data-node-panel]')
+  if (panelEl) return panelEl.dataset.nodeId ?? null
   const nodeEl = el.closest<HTMLElement>('.react-flow__node')
   return nodeEl?.dataset.id ?? null
 }
 
-/** True when `el` is the outer `BaseNode` shell (focus mode) rather than an inner control. */
-function isNodeShell(el: EventTarget | null): boolean {
-  return el instanceof HTMLElement && el.hasAttribute('data-node-shell')
+/** True when `el` is inside the node panel (activate mode) rather than the graph (focus mode). */
+function isInNodePanel(el: EventTarget | null): boolean {
+  return el instanceof Element && el.closest('[data-node-panel]') !== null
+}
+
+/**
+ * True when a blur is caused by the window losing focus (e.g. switching apps).
+ * The element keeps focus in that case and regains it when the window returns,
+ * so it must not reset the focused node (which would close the panel).
+ */
+function isWindowBlur(e: FocusEvent): boolean {
+  return !document.hasFocus() || document.activeElement === e.target
 }
 
 export function Workbench() {
@@ -46,14 +52,14 @@ export function Workbench() {
       if (id === null) {
         setFocusedNode(null)
       } else {
-        setFocusedNode(id, isNodeShell(e.target) ? 'focus' : 'activate')
+        setFocusedNode(id, isInNodePanel(e.target) ? 'activate' : 'focus')
       }
     },
     [setFocusedNode],
   )
   const handleBlur = useCallback(
     (e: FocusEvent) => {
-      if (nodeIdOf(e.relatedTarget) === null) {
+      if (nodeIdOf(e.relatedTarget) === null && !isWindowBlur(e)) {
         setFocusedNode(null)
       }
     },
@@ -66,7 +72,7 @@ export function Workbench() {
 
   return (
     <div
-      style={{ width: '100%', height: '100%' }}
+      style={{ position: 'relative', width: '100%', height: '100%' }}
       onFocus={handleFocus}
       onBlur={handleBlur}
     >
@@ -84,10 +90,14 @@ export function Workbench() {
         fitView
         fitViewOptions={{ maxZoom: 1 }}
         panOnScroll
+        // Double-clicking a node activates it.
+        zoomOnDoubleClick={false}
       >
         <Background />
         <Controls />
       </ReactFlow>
+      {/* Outside <ReactFlow> so wheel and pointer events don't reach the canvas. */}
+      <NodePanel />
     </div>
   )
 }

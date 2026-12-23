@@ -1,51 +1,41 @@
-import { useCallback, useRef } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
 import type { TextInputNodeData } from '../../../shared/graph'
+import type { NodePanelProps } from '../nodes/types'
 import { useGraphStore } from '../store/graphStore'
 import { BaseNode } from './BaseNode'
 
 export type TextInputNodeType = Node<TextInputNodeData, 'textInput'>
 
+/** Read-only preview shown in the graph. Editing happens in the panel. */
 export function TextInputNode(props: NodeProps<TextInputNodeType>) {
-  const { id, data } = props
-  const updateNodeData = useGraphStore((s) => s.updateNodeData)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
-
-  const focus = useCallback(() => {
-    if (document.activeElement === inputRef.current) {
-      inputRef.current?.blur()
-    }
-  }, [])
-
-  const activate = useCallback(() => {
-    const el = inputRef.current
-    if (!el) return
-    const wasActive = document.activeElement === el
-    el.focus({ preventScroll: true })
-    if (!wasActive) {
-      const end = el.value.length
-      el.setSelectionRange(end, end)
-    }
-  }, [])
-
+  const { data } = props
   return (
     <BaseNode
       {...props}
       className="text-input-node"
-      focus={focus}
-      activate={activate}
-      render={({ isActivated }) => (
-        <textarea
-          ref={inputRef}
-          className={
-            isActivated ? 'nodrag nowheel text-input-node__input' : 'nodrag text-input-node__input'
-          }
-          value={data.value}
-          tabIndex={isActivated ? 0 : -1}
-          onChange={(e) => updateNodeData(id, { value: e.target.value })}
-          placeholder="Enter text..."
-        />
+      render={() => (
+        <div className="node-preview">
+          {data.value === '' ? (
+            <span className="node-preview__placeholder">Empty. Press Enter to edit</span>
+          ) : (
+            data.value
+          )}
+        </div>
       )}
+    />
+  )
+}
+
+/** Shown in the side panel while the node is activated. */
+export function TextInputPanel({ id, data }: NodePanelProps<TextInputNodeType>) {
+  const updateNodeData = useGraphStore((s) => s.updateNodeData)
+  return (
+    <textarea
+      data-autofocus=""
+      className="text-input-panel__input"
+      value={data.value}
+      onChange={(e) => updateNodeData(id, { value: e.target.value })}
+      placeholder="Enter text..."
     />
   )
 }
