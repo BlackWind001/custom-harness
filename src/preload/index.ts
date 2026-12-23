@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import { AI_IPC_CHANNELS } from '../shared/ai'
 import type { RendererApi } from '../shared/api'
 import { GRAPH_IPC_CHANNELS, type GraphEvent } from '../shared/graph'
 
@@ -14,6 +15,9 @@ const api: RendererApi = {
         ipcRenderer.removeListener(GRAPH_IPC_CHANNELS.event, handler)
       }
     },
+  },
+  ai: {
+    submit: (request) => ipcRenderer.invoke(AI_IPC_CHANNELS.submit, request),
   },
 }
 

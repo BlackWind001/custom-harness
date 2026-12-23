@@ -88,7 +88,8 @@ export const nodeShortcuts: Shortcut[] = [
     nodeTypes: ['textInput'],
     allowInEditable: true,
     // Only submit once something has been typed.
-    when: ({ activeNode }) => !!activeNode && activeNode.data.value.trim() !== '',
+    when: ({ activeNode }) =>
+      activeNode?.type === 'textInput' && activeNode.data.value.trim() !== '',
     run: ({ activeNodeId }) => {
       if (activeNodeId) submitNode(activeNodeId)
     },

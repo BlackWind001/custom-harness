@@ -1,6 +1,8 @@
 // Graph contract shared by the main process (owner of the canonical graph),
 // the preload bridge, and the renderer (which mirrors it).
 
+import { isRecord, isString } from './validation'
+
 export type TextInputNodeData = {
   value: string
 }
@@ -11,8 +13,22 @@ export type DomainTextInputNode = {
   data: TextInputNodeData
 }
 
+export type AiResponseStatus = 'streaming' | 'done' | 'error'
+
+export type AiResponseNodeData = {
+  text: string
+  status: AiResponseStatus
+  error: string | null
+}
+
+export type DomainAiResponseNode = {
+  id: string
+  type: 'aiResponse'
+  data: AiResponseNodeData
+}
+
 /** Union of all node types. Extend as new node types are added. */
-export type DomainNode = DomainTextInputNode
+export type DomainNode = DomainTextInputNode | DomainAiResponseNode
 
 export type DomainNodeType = DomainNode['type']
 export type DomainNodeData = DomainNode['data']
@@ -94,10 +110,15 @@ export function applyGraphEvent(graph: GraphSnapshot, event: GraphEvent): GraphS
     case 'nodeDataUpdated':
       return {
         version,
-        nodes: graph.nodes.map((n) => (n.id === event.id ? { ...n, data: event.data } : n)),
+        nodes: graph.nodes.map((n) => (n.id === event.id ? withData(n, event.data) : n)),
         edges: graph.edges,
       }
   }
+}
+
+/** Main validates all node data against the node's type, so this pairing is safe. */
+export function withData<T extends { data: unknown }>(node: T, data: DomainNodeData): T {
+  return { ...node, data } as T
 }
 
 // ---------------------------------------------------------------------------
@@ -105,22 +126,30 @@ export function applyGraphEvent(graph: GraphSnapshot, event: GraphEvent): GraphS
 // every incoming command with these guards.
 // ---------------------------------------------------------------------------
 
-type UnknownRecord = Record<string, unknown>
-
-const isRecord = (v: unknown): v is UnknownRecord => typeof v === 'object' && v !== null
-const isString = (v: unknown): v is string => typeof v === 'string'
 const isOptionalString = (v: unknown) => v === undefined || isString(v)
 const isHandle = (v: unknown) => v === undefined || v === null || isString(v)
 const isOptionalStringArray = (v: unknown) =>
   v === undefined || (Array.isArray(v) && v.every(isString))
 
-const isDomainNodeType = (v: unknown): v is DomainNodeType => v === 'textInput'
+const isDomainNodeType = (v: unknown): v is DomainNodeType =>
+  v === 'textInput' || v === 'aiResponse'
+
+const isAiResponseStatus = (v: unknown): v is AiResponseStatus =>
+  v === 'streaming' || v === 'done' || v === 'error'
 
 /** Checks that `data` is complete, valid data for a node of type `type`. */
 export function isDomainNodeData(type: DomainNodeType, data: unknown): data is DomainNodeData {
   switch (type) {
     case 'textInput':
       return isRecord(data) && Object.keys(data).every((k) => k === 'value') && isString(data.value)
+    case 'aiResponse':
+      return (
+        isRecord(data) &&
+        Object.keys(data).every((k) => k === 'text' || k === 'status' || k === 'error') &&
+        isString(data.text) &&
+        isAiResponseStatus(data.status) &&
+        (data.error === null || isString(data.error))
+      )
   }
 }
 

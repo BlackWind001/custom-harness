@@ -3,11 +3,13 @@ import type { FocusEvent } from 'react'
 import { Background, Controls, ReactFlow } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useShallow } from 'zustand/react/shallow'
+import { AiResponseNode } from './AiResponseNode'
 import { TextInputNode } from './TextInputNode'
 import { useGraphStore } from '../store/graphStore'
 
 const nodeTypes = {
   textInput: TextInputNode,
+  aiResponse: AiResponseNode,
 }
 
 /** Returns the React Flow node id that contains `el`, or null. */

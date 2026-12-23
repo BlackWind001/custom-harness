@@ -12,9 +12,10 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^2.0.118",
     "@dagrejs/dagre": "^3.1.5",
     "@xyflow/react": "^13.0.3",
-    "ai": "^4.0.0",
+    "ai": "^5.0.303",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.1.0"

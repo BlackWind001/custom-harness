@@ -8,22 +8,24 @@ import type {
   OnEdgesChange,
   OnNodesChange,
 } from '@xyflow/react'
-import { applyGraphEvent } from '../../../shared/graph'
+import { applyGraphEvent, withData } from '../../../shared/graph'
 import type {
   DomainEdge,
   DomainNode,
+  DomainNodeData,
   DomainNodeDataPatch,
   GraphBridgeApi,
   GraphCommand,
   GraphEvent,
   GraphSnapshot,
 } from '../../../shared/graph'
+import type { AiResponseNodeType } from '../components/AiResponseNode'
 import type { TextInputNodeType } from '../components/TextInputNode'
 import { computeLayout } from '../layout'
 import type { LayoutResult } from '../layout'
 
 // Union of all React Flow node types in the app. Extend alongside DomainNode.
-export type AppNode = TextInputNodeType
+export type AppNode = TextInputNodeType | AiResponseNodeType
 
 export type NodeMode = 'focus' | 'activate'
 
@@ -68,6 +70,10 @@ export type GraphState = {
    * added in the same change.
    */
   addNode: (node: DomainNode, options?: { mode?: NodeMode; connectFrom?: string }) => void
+  /** Pre-registers the focus/activate mode for a node id about to be added by main. */
+  expectNodeMode: (id: string, mode: NodeMode) => void
+  /** Clears a pre-registered focus/activate mode for a node id. */
+  forgetNodeMode: (id: string) => void
   /** Requests that the given node enter focus mode once mounted and visible. */
   requestFocus: (id: string, options?: { pan?: boolean }) => void
   /** Requests that the given node enter activate mode once mounted and visible. */
@@ -114,7 +120,7 @@ function dispatch(command: GraphCommand, onConfirmed?: () => void): void {
 }
 
 function toDomainNode(node: AppNode): DomainNode {
-  return { id: node.id, type: node.type, data: node.data }
+  return { id: node.id, type: node.type, data: node.data } as DomainNode
 }
 
 function toConnection(connection: Connection | Edge): GraphCommand {
@@ -212,7 +218,7 @@ export const useGraphStore = create<GraphState>()((set, get) => ({
     // position and shortcut guards observe keystrokes immediately.
     set({
       nodes: get().nodes.map((node) =>
-        node.id === id ? { ...node, data: { ...node.data, ...data } } : node,
+        node.id === id ? withData(node, { ...node.data, ...data } as DomainNodeData) : node,
       ),
     })
 
@@ -233,6 +239,14 @@ export const useGraphStore = create<GraphState>()((set, get) => ({
   addNode: (node, options) => {
     if (options?.mode) pendingModeByNode.set(node.id, options.mode)
     dispatch({ type: 'addNode', node, connectFrom: options?.connectFrom })
+  },
+
+  expectNodeMode: (id, mode) => {
+    pendingModeByNode.set(id, mode)
+  },
+
+  forgetNodeMode: (id) => {
+    pendingModeByNode.delete(id)
   },
 
   requestFocus: (id, options) => {
@@ -302,7 +316,7 @@ function handleGraphEvent(event: GraphEvent): void {
       graph,
       nodes: isStaleOwnEcho(event)
         ? state.nodes
-        : state.nodes.map((n) => (n.id === event.id ? { ...n, data: event.data } : n)),
+        : state.nodes.map((n) => (n.id === event.id ? withData(n, event.data) : n)),
     })
     return
   }
@@ -384,7 +398,7 @@ function projectNodes(
     const existing = viewById.get(node.id)
     const data = existing && pendingDataSeqByNode.has(node.id) ? existing.data : node.data
     const position = layout.get(node.id) ?? existing?.position ?? { x: 0, y: 0 }
-    return { ...existing, id: node.id, type: node.type, data, position }
+    return { ...existing, id: node.id, type: node.type, data, position } as AppNode
   })
 }
 
