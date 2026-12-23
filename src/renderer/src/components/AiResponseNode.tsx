@@ -45,7 +45,11 @@ export function AiResponseNode(props: NodeProps<AiResponseNodeType>) {
         <div
           ref={contentRef}
           onScroll={handleScroll}
-          className="nodrag nowheel ai-response-node__content"
+          className={
+            isActivated
+              ? 'nodrag nowheel ai-response-node__content'
+              : 'nodrag ai-response-node__content'
+          }
           tabIndex={isActivated ? 0 : -1}
         >
           {data.status === 'streaming' && data.text === '' ? (

@@ -37,7 +37,9 @@ export function TextInputNode(props: NodeProps<TextInputNodeType>) {
       render={({ isActivated }) => (
         <textarea
           ref={inputRef}
-          className="nodrag nowheel text-input-node__input"
+          className={
+            isActivated ? 'nodrag nowheel text-input-node__input' : 'nodrag text-input-node__input'
+          }
           value={data.value}
           tabIndex={isActivated ? 0 : -1}
           onChange={(e) => updateNodeData(id, { value: e.target.value })}
