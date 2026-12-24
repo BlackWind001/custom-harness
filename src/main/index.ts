@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import { registerAiIpc } from './aiIpc'
 import { registerGraphIpc } from './graphIpc'
+import { shutdownSandbox } from './sandboxService'
 
 function loadDevEnvFile(): void {
   const envPath = join(app.getAppPath(), '.env')
@@ -42,6 +43,14 @@ app.whenReady().then(() => {
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.once('will-quit', (event) => {
+  event.preventDefault()
+  void shutdownSandbox().finally(() => {
+    // Electron ignores `quit` until this event has finished dispatching.
+    setImmediate(() => app.quit())
   })
 })
 

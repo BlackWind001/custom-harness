@@ -73,6 +73,15 @@ body,
   color: #b91c1c;
 }
 
+.ai-response__commands {
+  margin-bottom: 4px;
+  color: #64748b;
+}
+
+.ai-response__commands code {
+  display: block;
+}
+
 /* Floating panel showing the activated node. */
 
 .node-panel {

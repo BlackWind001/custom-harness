@@ -1,6 +1,7 @@
 // Graph contract shared by the main process (owner of the canonical graph),
 // the preload bridge, and the renderer (which mirrors it).
 
+import type { ModelMessage } from 'ai'
 import { isRecord, isString } from './validation'
 
 export type TextInputNodeData = {
@@ -19,6 +20,8 @@ export type AiResponseNodeData = {
   text: string
   status: AiResponseStatus
   error: string | null
+  /** The turn's messages, including tool calls and results. Empty until it finishes. */
+  messages: ModelMessage[]
 }
 
 export type DomainAiResponseNode = {
@@ -137,6 +140,13 @@ const isDomainNodeType = (v: unknown): v is DomainNodeType =>
 const isAiResponseStatus = (v: unknown): v is AiResponseStatus =>
   v === 'streaming' || v === 'done' || v === 'error'
 
+const isResponseMessage = (v: unknown) =>
+  isRecord(v) &&
+  ((v.role === 'assistant' && isString(v.content)) ||
+    ((v.role === 'assistant' || v.role === 'tool') &&
+      Array.isArray(v.content) &&
+      v.content.every((part) => isRecord(part) && isString(part.type))))
+
 /** Checks that `data` is complete, valid data for a node of type `type`. */
 export function isDomainNodeData(type: DomainNodeType, data: unknown): data is DomainNodeData {
   switch (type) {
@@ -145,10 +155,12 @@ export function isDomainNodeData(type: DomainNodeType, data: unknown): data is D
     case 'aiResponse':
       return (
         isRecord(data) &&
-        Object.keys(data).every((k) => k === 'text' || k === 'status' || k === 'error') &&
+        Object.keys(data).every((k) => ['text', 'status', 'error', 'messages'].includes(k)) &&
         isString(data.text) &&
         isAiResponseStatus(data.status) &&
-        (data.error === null || isString(data.error))
+        (data.error === null || isString(data.error)) &&
+        Array.isArray(data.messages) &&
+        data.messages.every(isResponseMessage)
       )
   }
 }

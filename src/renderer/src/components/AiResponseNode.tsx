@@ -1,14 +1,37 @@
 import type { Node, NodeProps } from '@xyflow/react'
 import type { AiResponseNodeData } from '../../../shared/graph'
+import { isRecord, isString } from '../../../shared/validation'
 import { useStickToBottom } from '../hooks/useStickToBottom'
 import type { NodePanelProps } from '../nodes/types'
 import { BaseNode } from './BaseNode'
 
 export type AiResponseNodeType = Node<AiResponseNodeData, 'aiResponse'>
 
+/** Lists the bash commands the agent ran during the turn. */
+function getCommands({ messages }: AiResponseNodeData): string[] {
+  return messages.flatMap(({ content }) =>
+    typeof content === 'string'
+      ? []
+      : content.flatMap((part) =>
+          part.type === 'tool-call' && isRecord(part.input) && isString(part.input.command)
+            ? [part.input.command]
+            : [],
+        ),
+  )
+}
+
 function AiResponseText({ data }: { data: AiResponseNodeData }) {
+  const commands = getCommands(data)
   return (
     <>
+      {commands.length > 0 && (
+        <details className="ai-response__commands">
+          <summary>Commands run ({commands.length})</summary>
+          {commands.map((command, i) => (
+            <code key={i}>$ {command}</code>
+          ))}
+        </details>
+      )}
       {data.status === 'streaming' && data.text === '' ? (
         <span className="node-preview__placeholder">Thinking…</span>
       ) : (
